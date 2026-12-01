@@ -149,7 +149,7 @@ struct HomeView: View {
     }
 
     private func recentRow(_ document: LibraryDocument) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Button {
                 onOpenDocument(document)
             } label: {
@@ -171,17 +171,20 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
 
-            Button(role: .destructive) {
-                onDeleteDocument(document)
+            Menu {
+                Button(role: .destructive) {
+                    onDeleteDocument(document)
+                } label: {
+                    Label("삭제", systemImage: "trash")
+                }
             } label: {
-                Image(systemName: "trash")
+                Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.red.opacity(0.85))
+                    .foregroundStyle(.secondary)
                     .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("삭제")
+            .accessibilityLabel("더보기")
             .padding(.trailing, 6)
         }
         .background(
@@ -192,13 +195,6 @@ struct HomeView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
         )
-        .contextMenu {
-            Button(role: .destructive) {
-                onDeleteDocument(document)
-            } label: {
-                Label("삭제", systemImage: "trash")
-            }
-        }
     }
 
     private func recentThumbnail(_ document: LibraryDocument) -> some View {
