@@ -12,7 +12,7 @@ enum PDFAnnotationLayout {
             guard let data = annotations[frame.pageIndex]?.drawingData,
                   let drawing = try? PKDrawing(data: data) else { continue }
             let transform = CGAffineTransform(translationX: frame.rect.minX, y: frame.rect.minY)
-            strokes.append(contentsOf: drawing.strokes.map { $0.transformed(using: transform) })
+            strokes.append(contentsOf: drawing.strokes.map { applying($0, transform) })
         }
         return PKDrawing(strokes: strokes)
     }
@@ -49,7 +49,7 @@ enum PDFAnnotationLayout {
             let page = nearestPage(to: center, frames: frames)
             guard let frame = frames.first(where: { $0.pageIndex == page }) else { continue }
             let transform = CGAffineTransform(translationX: -frame.rect.minX, y: -frame.rect.minY)
-            buckets[page, default: []].append(stroke.transformed(using: transform))
+            buckets[page, default: []].append(applying(stroke, transform))
         }
         var result: [Int: PKDrawing] = [:]
         for (page, strokes) in buckets {
@@ -77,6 +77,17 @@ enum PDFAnnotationLayout {
             buckets[page, default: []].append(next)
         }
         return buckets
+    }
+
+    /// `PKStroke.transformed(using:)`는 없으므로 transform을 합성한다.
+    private static func applying(_ stroke: PKStroke, _ transform: CGAffineTransform) -> PKStroke {
+        PKStroke(
+            ink: stroke.ink,
+            path: stroke.path,
+            transform: stroke.transform.concatenating(transform),
+            mask: stroke.mask,
+            randomSeed: stroke.randomSeed
+        )
     }
 
     private static func nearestPage(to point: CGPoint, frames: [PDFPageFrame]) -> Int {

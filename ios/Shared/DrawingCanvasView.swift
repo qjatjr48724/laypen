@@ -329,9 +329,15 @@ struct DrawingCanvasView: UIViewRepresentable {
             next.zoomScale = scrollView.zoomScale
             next.contentOffset = scrollView.contentOffset
             // applyToken은 유지해서 제스처 중 강제 재적용을 막는다.
-            if parent.viewport.zoomScale != next.zoomScale
-                || parent.viewport.contentOffset != next.contentOffset {
-                parent.viewport = next
+            guard parent.viewport.zoomScale != next.zoomScale
+                || parent.viewport.contentOffset != next.contentOffset else { return }
+            // SwiftUI 뷰 업데이트 중 @Published 변경 경고를 피한다.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.parent.viewport.zoomScale != next.zoomScale
+                    || self.parent.viewport.contentOffset != next.contentOffset {
+                    self.parent.viewport = next
+                }
             }
         }
 
@@ -413,11 +419,15 @@ struct DrawingCanvasView: UIViewRepresentable {
             let manager = canvas?.undoManager
             let nextUndo = manager?.canUndo ?? false
             let nextRedo = manager?.canRedo ?? false
-            if parent.canUndo != nextUndo {
-                parent.canUndo = nextUndo
-            }
-            if parent.canRedo != nextRedo {
-                parent.canRedo = nextRedo
+            guard parent.canUndo != nextUndo || parent.canRedo != nextRedo else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.parent.canUndo != nextUndo {
+                    self.parent.canUndo = nextUndo
+                }
+                if self.parent.canRedo != nextRedo {
+                    self.parent.canRedo = nextRedo
+                }
             }
         }
     }
@@ -491,9 +501,15 @@ struct AnnotatedCanvas: View {
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
             .clipped()
             .background(Color(uiColor: .secondarySystemBackground))
-            .onAppear { onCanvasSizeChange?(viewSize) }
+            .onAppear {
+                DispatchQueue.main.async {
+                    onCanvasSizeChange?(viewSize)
+                }
+            }
             .onChange(of: viewSize) { _, newSize in
-                onCanvasSizeChange?(newSize)
+                DispatchQueue.main.async {
+                    onCanvasSizeChange?(newSize)
+                }
             }
         }
     }

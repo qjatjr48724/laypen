@@ -347,7 +347,11 @@ final class DrawingSessionModel: ObservableObject {
 
     /// C(뷰 크기)만 갱신한다. A(콘텐츠)는 바꾸지 않아 필기가 화면에 고정되지 않는다.
     func noteCanvasSize(_ size: CGSize) {
-        canvasSize = size
+        let sizeChanged = abs(canvasSize.width - size.width) > 0.5
+            || abs(canvasSize.height - size.height) > 0.5
+        if sizeChanged {
+            canvasSize = size
+        }
         guard size.width > 1, size.height > 1 else { return }
 
         if contentSize.width < 1 || contentSize.height < 1 {
@@ -358,9 +362,12 @@ final class DrawingSessionModel: ObservableObject {
             }
         }
 
-        if shouldFitViewportOnNextLayout, contentSize.width > 1, contentSize.height > 1 {
-            shouldFitViewportOnNextLayout = false
-            viewport.fitAndCenter(content: contentSize, in: size)
+        guard shouldFitViewportOnNextLayout, contentSize.width > 1, contentSize.height > 1 else { return }
+        shouldFitViewportOnNextLayout = false
+        let content = contentSize
+        // onAppear/onChange 중 @Published 변경 경고를 피한다.
+        DispatchQueue.main.async { [weak self] in
+            self?.viewport.fitAndCenter(content: content, in: size)
         }
     }
 
