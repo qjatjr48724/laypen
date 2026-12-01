@@ -9,8 +9,9 @@
 
 | 기능 | 설명 |
 | --- | --- |
-| 첫 화면 | 앱을 켜면 가운데에서 맥 연결·빈 화면·사진 필기를 고른다 |
-| 스크린샷 필기 | 공유 → Laypen, 또는 첫 화면·메뉴에서 사진 열기 |
+| 첫 화면 | 앱을 켜면 가운데에서 맥 연결·빈 화면·사진/파일 불러오기·최근 파일을 고른다 |
+| 스크린샷 필기 | 공유 → Laypen, 또는 첫 화면 사진 불러오기·메뉴에서 사진 열기 |
+| PDF 필기 | 첫 화면 파일 불러오기·메뉴·공유·Files에서 PDF 열기, 페이지별 필기 |
 | 맥 화면 위 필기 | 첫 화면에서 저장 맥 / 다른 맥 연결 |
 | 맥 클릭·스크롤 | 마우스 버튼, 또는 **손+펜** 모드 |
 | 필기 잠깐 숨기기 | 눈 버튼 (맥·아이패드 동시) |
@@ -20,10 +21,11 @@
 
 ### 첫 화면
 
-앱을 켜면 가운데에 선택지가 있다. 저장해 둔 맥이 있으면 그 이름(저장됨)으로 강조해 보여 주고, **다른 맥에 연결**로 목록도 연다. 저장 맥이 없으면 **맥에 연결**만 둔다. 이름 없는 중복 토큰은 정리해서 같은 맥이 두 줄로 뜨지 않게 한다. **빈 화면에서 필기**는 흰 캔버스, **사진 선택해서 필기**는 앨범 이미지 위 필기다. 공유로 연 이미지가 있으면 첫 화면을 건너뛴다. 필기 화면 메뉴의 **첫 화면**으로 돌아온다. 화면 테마는 시스템을 따르고, 우측 위에서 **시스템 / 밝게 / 어둡게**로 바꿀 수 있다.
+앱을 켜면 가운데에 선택지가 있다. 저장해 둔 맥이 있으면 그 이름(저장됨)으로 강조해 보여 주고, **다른 맥에 연결**로 목록도 연다. 저장 맥이 없으면 **맥에 연결**만 둔다. 이름 없는 중복 토큰은 정리해서 같은 맥이 두 줄로 뜨지 않게 한다. **빈 화면에서 필기**는 흰 캔버스, **사진 불러오기**는 사진 앱, **파일 불러오기**는 파일 앱에서 PDF·이미지를 고른다. 열어 둔 문서는 **최근 파일**에 남아 다시 열 수 있다. 공유로 연 이미지가 있으면 첫 화면을 건너뛴다. 필기 화면 좌측 상단 집 아이콘으로 돌아온다. 화면 테마는 시스템을 따르고, 우측 위에서 **시스템 / 밝게 / 어둡게**로 바꿀 수 있다.
 
 - `ios/Laypen/HomeView.swift` — `HomeView`
 - `ios/Laypen/ContentView.swift` — 홈 ↔ 캔버스 전환, `preferredColorScheme`
+- `ios/Shared/DocumentLibrary.swift` — `DocumentLibrary`
 - `ios/Shared/AppColorTheme.swift` — `AppColorTheme`
 - `ios/Link/LinkTrustStore.swift` — `savedPeers()`, `pruneOrphanTokens()`
 
@@ -36,6 +38,16 @@
 - `ios/Shared/DrawingSessionModel.swift` — `DrawingSessionModel`
 - `ios/Shared/DrawingCanvasView.swift` — `AnnotatedCanvas`, `DrawingCanvasView`
 - `ios/Shared/SessionStore.swift` — `SessionStore`
+
+### PDF 필기
+
+PDF를 열어 페이지 위에 필기한다. 첫 화면·메뉴·공유·Files에서 연다. 기본 화면 비율은 **75%**이고 하단 슬라이더로 1–100%를 조정한다. **페이지 넘김/스크롤**, **한쪽으로 보기/양쪽으로 보기**를 고르며, 쪽수는 **현재/전체**로 보인다. 페이지마다 필기가 따로 저장된다.
+
+- `ios/Shared/PDFPageRenderer.swift` — `PDFPageRenderer`
+- `ios/Shared/PDFDisplayMode.swift` — `PDFNavigationMode`, `PDFSpreadMode`
+- `ios/Shared/PDFAnnotationStore.swift` — `PDFAnnotationStore`
+- `ios/Shared/DrawingSessionModel.swift` — `startWithPDFData`, `setPDFNavigationMode`
+- `ios/Laypen/ContentView.swift` — 페이지·보기 모드 UI
 
 ### 근처 맥 찾기 · 코드 연결
 

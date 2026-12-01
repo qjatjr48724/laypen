@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     private enum Destination {
@@ -10,6 +11,8 @@ struct ContentView: View {
     @StateObject private var session = DrawingSessionModel()
     @AppStorage(AppColorThemeStore.key) private var colorThemeRaw = AppColorTheme.system.rawValue
     @State private var photoItem: PhotosPickerItem?
+    @State private var showFileImporter = false
+    @State private var fileImporterToken = UUID()
     @State private var destination: Destination = .home
     @State private var showMacLink = false
     @State private var macPreferredName: String?
@@ -30,6 +33,7 @@ struct ContentView: View {
                 HomeView(
                     colorTheme: colorTheme,
                     savedPeers: savedPeers,
+                    recentDocuments: session.libraryDocuments,
                     onConnectSaved: { peer in
                         openMacLink(preferredName: peer.name, autoConnect: true)
                     },
@@ -40,9 +44,22 @@ struct ContentView: View {
                         session.startBlankCanvas()
                         destination = .canvas
                     },
-                    onPickPhoto: { image in
+                    onImportPhoto: { image in
                         session.startWithPhoto(image)
                         destination = .canvas
+                    },
+                    onImportFile: { url in
+                        if session.startWithFileURL(url) {
+                            destination = .canvas
+                        }
+                    },
+                    onOpenDocument: { document in
+                        if session.openLibraryDocument(document) {
+                            destination = .canvas
+                        }
+                    },
+                    onDeleteDocument: { document in
+                        session.deleteLibraryDocument(document)
                     }
                 )
             case .canvas:
@@ -53,12 +70,17 @@ struct ContentView: View {
         .onAppear {
             let openedFromShare = session.bootstrap()
             refreshSavedPeers()
+            session.refreshLibrary()
             if openedFromShare {
                 destination = .canvas
             }
         }
-        .onOpenURL { _ in
+        .onOpenURL { url in
             if session.consumePendingShareIfNeeded() {
+                destination = .canvas
+                return
+            }
+            if url.isFileURL, session.startWithFileURL(url) {
                 destination = .canvas
             }
         }
@@ -84,7 +106,7 @@ struct ContentView: View {
                 canUndo: $session.canUndo,
                 canRedo: $session.canRedo,
                 viewport: $session.viewport,
-                layoutAnchorSize: session.layoutAnchorSize,
+                contentSize: session.contentSize,
                 tool: session.currentTool,
                 isDrawingEnabled: session.settings.isDrawingEnabled,
                 inputMode: session.settings.inputMode,
@@ -96,6 +118,16 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
+            VStack {
+                HStack {
+                    homeButton
+                    Spacer()
+                }
+                Spacer()
+            }
+            .padding(.top, 12)
+            .padding(.leading, 16)
+
             if session.isPlacingWhiteRect {
                 VStack {
                     Text("드래그로 상자 크기 지정")
@@ -103,10 +135,19 @@ struct ContentView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(.ultraThickMaterial, in: Capsule())
-                        .padding(.top, 12)
+                        .padding(.top, 56)
                     Spacer()
                 }
                 .allowsHitTesting(false)
+            }
+
+            if session.hasPDFDocument {
+                VStack {
+                    Spacer()
+                    pdfPageChrome
+                        .padding(.bottom, 18)
+                }
+                .allowsHitTesting(true)
             }
 
             EdgeSnappingDraggable { maxHeight in
@@ -130,18 +171,26 @@ struct ContentView: View {
                     onExportShare: {
                         Task { await session.prepareShare() }
                     },
+                    onPickPDF: { presentFileImporter() },
                     onConnectMac: {
                         openMacLink(preferredName: nil, autoConnect: false)
-                    },
-                    onGoHome: {
-                        session.persist()
-                        session.isMenuOpen = false
-                        refreshSavedPeers()
-                        destination = .home
                     },
                     availableHeight: maxHeight
                 )
             }
+        }
+        .background {
+            FileImporterAnchor(
+                isPresented: $showFileImporter,
+                token: fileImporterToken,
+                allowedContentTypes: [.pdf, .image],
+                onPick: { url in
+                    _ = session.startWithFileURL(url)
+                }
+            )
+        }
+        .onChange(of: session.viewport) { _, _ in
+            session.updatePDFPageIndexFromViewport()
         }
         .onChange(of: session.drawing) { _, _ in
             session.persist()
@@ -154,8 +203,7 @@ struct ContentView: View {
                 guard let newItem,
                       let data = try? await newItem.loadTransferable(type: Data.self),
                       let image = UIImage(data: data) else { return }
-                session.setBackground(image)
-                session.isMenuOpen = false
+                session.startWithPhoto(image)
                 photoItem = nil
             }
         }
@@ -185,10 +233,137 @@ struct ContentView: View {
         .laypenShareSheet(image: $session.shareImage)
     }
 
+    private var homeButton: some View {
+        Button {
+            session.returnToHome()
+            refreshSavedPeers()
+            destination = .home
+        } label: {
+            Image(systemName: "house.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(.ultraThickMaterial, in: Circle())
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("첫 화면")
+    }
+
+    private var pdfPageChrome: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                if session.pdfNavigationMode == .paginated {
+                    Button {
+                        session.goToPreviousPDFPage()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .disabled(session.pdfPageIndex <= 0)
+                }
+
+                Text(pdfPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 72)
+
+                if session.pdfNavigationMode == .paginated {
+                    Button {
+                        session.goToNextPDFPage()
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .disabled(!canGoNextPDFPage)
+                }
+
+                Divider()
+                    .frame(height: 18)
+
+                Menu {
+                    ForEach(PDFNavigationMode.allCases) { mode in
+                        Button {
+                            session.setPDFNavigationMode(mode)
+                        } label: {
+                            Label(mode.title, systemImage: mode.systemImage)
+                            if session.pdfNavigationMode == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                } label: {
+                    Label(session.pdfNavigationMode.title, systemImage: session.pdfNavigationMode.systemImage)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel("페이지 넘김 방식")
+                .accessibilityValue(session.pdfNavigationMode.title)
+
+                Menu {
+                    ForEach(PDFSpreadMode.allCases) { mode in
+                        Button {
+                            session.setPDFSpreadMode(mode)
+                        } label: {
+                            Label(mode.title, systemImage: mode.systemImage)
+                            if session.pdfSpreadMode == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                } label: {
+                    Label(session.pdfSpreadMode.title, systemImage: session.pdfSpreadMode.systemImage)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 32, height: 32)
+                }
+                .accessibilityLabel("보기 방향")
+                .accessibilityValue(session.pdfSpreadMode.title)
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: "text.magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Slider(
+                    value: Binding(
+                        get: { Double(session.displayScalePercent) },
+                        set: { session.setDisplayScalePercent(Int($0.rounded())) }
+                    ),
+                    in: Double(CanvasViewport.minScalePercent)...Double(CanvasViewport.maxScalePercent),
+                    step: 1
+                )
+                .frame(width: 160)
+                Text("\(session.displayScalePercent)%")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .frame(width: 44, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var pdfPageLabel: String {
+        "\(session.pdfPageIndex + 1) / \(session.pdfPageCount)"
+    }
+
+    private var canGoNextPDFPage: Bool {
+        let step = session.pdfSpreadMode == .twoPage ? 2 : 1
+        return session.pdfPageIndex + step < session.pdfPageCount
+    }
+
     private func openMacLink(preferredName: String?, autoConnect: Bool) {
         macPreferredName = preferredName
         macAutoConnect = autoConnect
         showMacLink = true
+    }
+
+    private func presentFileImporter() {
+        FileImporterAnchor.present(isPresented: $showFileImporter, token: $fileImporterToken)
     }
 
     private func refreshSavedPeers() {

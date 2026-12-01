@@ -2,19 +2,35 @@ import UIKit
 import UniformTypeIdentifiers
 import SwiftUI
 import PhotosUI
+import PDFKit
 
 @objc(ShareViewController)
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        loadSharedImage()
+        loadSharedItem()
     }
 
-    private func loadSharedImage() {
+    private func loadSharedItem() {
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem,
               let provider = item.attachments?.first else {
             finish()
+            return
+        }
+
+        if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+            provider.loadItem(forTypeIdentifier: UTType.pdf.identifier, options: nil) { [weak self] item, _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard let data = Self.pdfData(from: item) else {
+                        self.finish()
+                        return
+                    }
+                    ShareHandoff.savePendingPDF(data)
+                    self.openHostAppOrPresentPDF(data)
+                }
+            }
             return
         }
 
@@ -40,21 +56,26 @@ final class ShareViewController: UIViewController {
 
     /// 가능하면 메인 Laypen 앱을 열고, 실패하면 확장 안에서 필기 UI를 연다.
     private func openHostAppOrPresentDrawing(with image: UIImage) {
-        let url = ShareHandoff.importURL
-        let canOpen = extensionContext != nil
-        guard canOpen else {
-            presentDrawing(for: image)
-            return
-        }
-
-        extensionContext?.open(url) { [weak self] success in
+        extensionContext?.open(ShareHandoff.importURL) { [weak self] success in
             DispatchQueue.main.async {
                 guard let self else { return }
                 if success {
                     self.finish()
                 } else {
-                    // 일부 환경에서 open이 거부되면 기존처럼 확장 UI로 필기
                     self.presentDrawing(for: image)
+                }
+            }
+        }
+    }
+
+    private func openHostAppOrPresentPDF(_ data: Data) {
+        extensionContext?.open(ShareHandoff.importURL) { [weak self] success in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if success {
+                    self.finish()
+                } else {
+                    self.presentPDF(data)
                 }
             }
         }
@@ -62,10 +83,26 @@ final class ShareViewController: UIViewController {
 
     private func presentDrawing(for image: UIImage) {
         let model = DrawingSessionModel()
-        model.setBackground(image)
+        model.startWithPhoto(image, title: "공유 사진")
         let root = ShareDrawingView(model: model) { [weak self] in
             self?.finish()
         }
+        embed(root)
+    }
+
+    private func presentPDF(_ data: Data) {
+        let model = DrawingSessionModel()
+        guard model.startWithPDFData(data) else {
+            finish()
+            return
+        }
+        let root = ShareDrawingView(model: model) { [weak self] in
+            self?.finish()
+        }
+        embed(root)
+    }
+
+    private func embed<Content: View>(_ root: Content) {
         let host = UIHostingController(rootView: root)
         addChild(host)
         host.view.frame = view.bounds
@@ -90,12 +127,29 @@ final class ShareViewController: UIViewController {
         }
         return nil
     }
+
+    private static func pdfData(from item: NSSecureCoding?) -> Data? {
+        if let data = item as? Data, PDFDocument(data: data) != nil {
+            return data
+        }
+        if let url = item as? URL {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            return try? Data(contentsOf: url)
+        }
+        return nil
+    }
 }
 
 private struct ShareDrawingView: View {
     @ObservedObject var model: DrawingSessionModel
     var onDone: () -> Void
     @State private var photoItem: PhotosPickerItem?
+    @State private var showPDFImporter = false
 
     var body: some View {
         NavigationStack {
@@ -107,7 +161,7 @@ private struct ShareDrawingView: View {
                     canUndo: $model.canUndo,
                     canRedo: $model.canRedo,
                     viewport: $model.viewport,
-                    layoutAnchorSize: model.layoutAnchorSize,
+                    contentSize: model.contentSize,
                     tool: model.currentTool,
                     isDrawingEnabled: model.settings.isDrawingEnabled,
                     inputMode: model.settings.inputMode,
@@ -118,6 +172,14 @@ private struct ShareDrawingView: View {
                     onCanvasSizeChange: { model.noteCanvasSize($0) }
                 )
                 .ignoresSafeArea(edges: .bottom)
+
+                if model.hasPDFDocument {
+                    VStack {
+                        Spacer()
+                        sharePDFChrome
+                            .padding(.bottom, 12)
+                    }
+                }
 
                 EdgeSnappingDraggable { maxHeight in
                     FloatingToolbar(
@@ -140,6 +202,7 @@ private struct ShareDrawingView: View {
                         onExportShare: {
                             Task { await model.prepareShare() }
                         },
+                        onPickPDF: { showPDFImporter = true },
                         availableHeight: maxHeight
                     )
                 }
@@ -150,23 +213,30 @@ private struct ShareDrawingView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("닫기", action: onDone)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") {
-                        model.persist()
-                        onDone()
-                    }
+            }
+            .onChange(of: photoItem) { _, newItem in
+                Task {
+                    guard let newItem,
+                          let data = try? await newItem.loadTransferable(type: Data.self),
+                          let image = UIImage(data: data) else { return }
+                    model.startWithPhoto(image)
+                    photoItem = nil
                 }
             }
+            .fileImporter(
+                isPresented: $showPDFImporter,
+                allowedContentTypes: [.pdf],
+                allowsMultipleSelection: false
+            ) { result in
+                guard case .success(let urls) = result, let url = urls.first else { return }
+                _ = model.startWithPDFURL(url)
+            }
             .confirmationDialog("필기와 도형을 모두 삭제할까요?", isPresented: $model.showClearConfirm, titleVisibility: .visible) {
-                Button("전체 삭제", role: .destructive) {
-                    model.clearAllConfirmed()
-                }
+                Button("전체 삭제", role: .destructive) { model.clearAllConfirmed() }
                 Button("취소", role: .cancel) {}
             }
             .confirmationDialog("필기만 삭제할까요? (상자는 유지)", isPresented: $model.showClearInkConfirm, titleVisibility: .visible) {
-                Button("필기만 삭제", role: .destructive) {
-                    model.clearInkConfirmed()
-                }
+                Button("필기만 삭제", role: .destructive) { model.clearInkConfirmed() }
                 Button("취소", role: .cancel) {}
             }
             .alert("알림", isPresented: Binding(
@@ -178,22 +248,78 @@ private struct ShareDrawingView: View {
                 Text(model.saveMessage ?? "")
             }
             .laypenShareSheet(image: $model.shareImage)
-            .onChange(of: model.drawing) { _, _ in
-                model.persist()
-            }
-            .onChange(of: model.settings) { _, _ in
-                model.persistSettings()
-            }
-            .onChange(of: photoItem) { _, newItem in
-                Task {
-                    guard let newItem,
-                          let data = try? await newItem.loadTransferable(type: Data.self),
-                          let image = UIImage(data: data) else { return }
-                    model.setBackground(image)
-                    model.isMenuOpen = false
-                    photoItem = nil
+        }
+    }
+
+    private var sharePDFChrome: some View {
+        HStack(spacing: 10) {
+            if model.pdfNavigationMode == .paginated {
+                Button {
+                    model.goToPreviousPDFPage()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 32, height: 32)
                 }
+                .disabled(model.pdfPageIndex <= 0)
+
+                Text(sharePDFPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 64)
+
+                Button {
+                    model.goToNextPDFPage()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 32, height: 32)
+                }
+                .disabled(!shareCanGoNext)
+
+                Divider().frame(height: 18)
+            } else {
+                Text(sharePDFPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 64)
+
+                Divider().frame(height: 18)
+            }
+
+            Menu {
+                ForEach(PDFNavigationMode.allCases) { mode in
+                    Button {
+                        model.setPDFNavigationMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                    }
+                }
+            } label: {
+                Image(systemName: model.pdfNavigationMode.systemImage)
+                    .frame(width: 32, height: 32)
+            }
+
+            Menu {
+                ForEach(PDFSpreadMode.allCases) { mode in
+                    Button {
+                        model.setPDFSpreadMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                    }
+                }
+            } label: {
+                Image(systemName: model.pdfSpreadMode.systemImage)
+                    .frame(width: 32, height: 32)
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThickMaterial, in: Capsule())
+    }
+
+    private var sharePDFPageLabel: String {
+        "\(model.pdfPageIndex + 1) / \(model.pdfPageCount)"
+    }
+
+    private var shareCanGoNext: Bool {
+        let step = model.pdfSpreadMode == .twoPage ? 2 : 1
+        return model.pdfPageIndex + step < model.pdfPageCount
     }
 }
