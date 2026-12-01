@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     private enum Destination {
@@ -10,6 +11,7 @@ struct ContentView: View {
     @StateObject private var session = DrawingSessionModel()
     @AppStorage(AppColorThemeStore.key) private var colorThemeRaw = AppColorTheme.system.rawValue
     @State private var photoItem: PhotosPickerItem?
+    @State private var showPDFImporter = false
     @State private var destination: Destination = .home
     @State private var showMacLink = false
     @State private var macPreferredName: String?
@@ -43,6 +45,11 @@ struct ContentView: View {
                     onPickPhoto: { image in
                         session.startWithPhoto(image)
                         destination = .canvas
+                    },
+                    onPickPDF: { url in
+                        if session.startWithPDFURL(url) {
+                            destination = .canvas
+                        }
                     }
                 )
             case .canvas:
@@ -57,8 +64,14 @@ struct ContentView: View {
                 destination = .canvas
             }
         }
-        .onOpenURL { _ in
+        .onOpenURL { url in
             if session.consumePendingShareIfNeeded() {
+                destination = .canvas
+                return
+            }
+            // Files 등에서 PDF를 Laypen으로 연 경우
+            if url.isFileURL, url.pathExtension.lowercased() == "pdf",
+               session.startWithPDFURL(url) {
                 destination = .canvas
             }
         }
@@ -109,6 +122,15 @@ struct ContentView: View {
                 .allowsHitTesting(false)
             }
 
+            if session.hasPDFDocument {
+                VStack {
+                    Spacer()
+                    pdfPageChrome
+                        .padding(.bottom, 18)
+                }
+                .allowsHitTesting(true)
+            }
+
             EdgeSnappingDraggable { maxHeight in
                 FloatingToolbar(
                     settings: $session.settings,
@@ -130,6 +152,7 @@ struct ContentView: View {
                     onExportShare: {
                         Task { await session.prepareShare() }
                     },
+                    onPickPDF: { showPDFImporter = true },
                     onConnectMac: {
                         openMacLink(preferredName: nil, autoConnect: false)
                     },
@@ -154,10 +177,17 @@ struct ContentView: View {
                 guard let newItem,
                       let data = try? await newItem.loadTransferable(type: Data.self),
                       let image = UIImage(data: data) else { return }
-                session.setBackground(image)
-                session.isMenuOpen = false
+                session.startWithPhoto(image)
                 photoItem = nil
             }
+        }
+        .fileImporter(
+            isPresented: $showPDFImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            _ = session.startWithPDFURL(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             session.persist()
@@ -183,6 +213,35 @@ struct ContentView: View {
             Text(session.saveMessage ?? "")
         }
         .laypenShareSheet(image: $session.shareImage)
+    }
+
+    private var pdfPageChrome: some View {
+        HStack(spacing: 14) {
+            Button {
+                session.goToPreviousPDFPage()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+            }
+            .disabled(session.pdfPageIndex <= 0)
+
+            Text("\(session.pdfPageIndex + 1) / \(session.pdfPageCount)")
+                .font(.subheadline.monospacedDigit().weight(.semibold))
+                .frame(minWidth: 72)
+
+            Button {
+                session.goToNextPDFPage()
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+            }
+            .disabled(session.pdfPageIndex + 1 >= session.pdfPageCount)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThickMaterial, in: Capsule())
     }
 
     private func openMacLink(preferredName: String?, autoConnect: Bool) {

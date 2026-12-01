@@ -18,6 +18,7 @@ struct FloatingToolbar: View {
     var onAddWhiteRect: () -> Void
     var onSavePhoto: () -> Void
     var onExportShare: () -> Void
+    var onPickPDF: (() -> Void)? = nil
     var onConnectMac: (() -> Void)? = nil
     /// 로컬 필기 화면에서 첫 화면으로 돌아갈 때.
     var onGoHome: (() -> Void)? = nil
@@ -519,6 +520,20 @@ struct FloatingToolbar: View {
                     .buttonStyle(.plain)
 
                     boxButton
+                }
+
+                if let onPickPDF {
+                    Button(action: onPickPDF) {
+                        Label("PDF 열기", systemImage: "doc.richtext")
+                            .font(.caption2.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             } else {
                 boxButton

@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// 앱을 켰을 때 가운데에 선택지만 두는 첫 화면.
 struct HomeView: View {
@@ -9,9 +10,11 @@ struct HomeView: View {
     var onConnectOtherMac: () -> Void
     var onBlankCanvas: () -> Void
     var onPickPhoto: (UIImage) -> Void
+    var onPickPDF: (URL) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var photoItem: PhotosPickerItem?
+    @State private var showPDFImporter = false
 
     var body: some View {
         ZStack {
@@ -74,6 +77,14 @@ struct HomeView: View {
                         )
                     }
                     .buttonStyle(.plain)
+
+                    homeButton(
+                        title: "PDF 열어서 필기",
+                        subtitle: "파일을 열고 페이지 위에 그립니다",
+                        systemImage: "doc.richtext",
+                        style: .regular,
+                        action: { showPDFImporter = true }
+                    )
                 }
                 .frame(maxWidth: 380)
             }
@@ -97,6 +108,14 @@ struct HomeView: View {
                 onPickPhoto(image)
                 photoItem = nil
             }
+        }
+        .fileImporter(
+            isPresented: $showPDFImporter,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard case .success(let urls) = result, let url = urls.first else { return }
+            onPickPDF(url)
         }
     }
 

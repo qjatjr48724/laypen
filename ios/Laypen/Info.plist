@@ -43,6 +43,21 @@
 	<string>필기한 이미지를 사진 보관함에 새로 저장합니다.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>스크린샷을 불러와 필기하려면 사진 접근이 필요합니다.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PDF</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>

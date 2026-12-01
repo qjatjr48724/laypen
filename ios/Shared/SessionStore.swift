@@ -7,9 +7,11 @@ struct SessionMetadata: Codable, Equatable {
     /// A(콘텐츠) 크기. 없으면 이미지·뷰 크기로 복원한다.
     var contentWidth: CGFloat? = nil
     var contentHeight: CGFloat? = nil
+    var hasPDFDocument: Bool = false
+    var pdfPageIndex: Int = 0
 }
 
-/// 현재 작업 세션 메타데이터 + 배경 이미지 로컬 보관.
+/// 현재 작업 세션 메타데이터 + 배경 이미지·PDF 로컬 보관.
 final class SessionStore {
     private let backgroundFileName = "current-background.jpg"
 
@@ -17,7 +19,6 @@ final class SessionStore {
         guard let url = AppGroup.containerURL?.appendingPathComponent(backgroundFileName),
               let data = image.jpegData(compressionQuality: 0.92) else { return }
         try? data.write(to: url, options: .atomic)
-        saveMetadata(SessionMetadata(updatedAt: Date(), hasBackgroundImage: true))
     }
 
     func loadBackground() -> UIImage? {
@@ -30,7 +31,23 @@ final class SessionStore {
         if let url = AppGroup.containerURL?.appendingPathComponent(backgroundFileName) {
             try? FileManager.default.removeItem(at: url)
         }
-        saveMetadata(SessionMetadata(updatedAt: Date(), hasBackgroundImage: false))
+    }
+
+    func savePDFData(_ data: Data) {
+        guard let url = AppGroup.containerURL?.appendingPathComponent(AppGroup.currentPDFFileName) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    func loadPDFData() -> Data? {
+        guard let url = AppGroup.containerURL?.appendingPathComponent(AppGroup.currentPDFFileName),
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        return data
+    }
+
+    func clearPDFData() {
+        if let url = AppGroup.containerURL?.appendingPathComponent(AppGroup.currentPDFFileName) {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     func saveMetadata(_ metadata: SessionMetadata) {

@@ -11,6 +11,7 @@
 | --- | --- |
 | 첫 화면 | 앱을 켜면 가운데에서 맥 연결·빈 화면·사진 필기를 고른다 |
 | 스크린샷 필기 | 공유 → Laypen, 또는 첫 화면·메뉴에서 사진 열기 |
+| PDF 필기 | 첫 화면·메뉴·공유·Files에서 PDF 열기, 페이지별 필기 |
 | 맥 화면 위 필기 | 첫 화면에서 저장 맥 / 다른 맥 연결 |
 | 맥 클릭·스크롤 | 마우스 버튼, 또는 **손+펜** 모드 |
 | 필기 잠깐 숨기기 | 눈 버튼 (맥·아이패드 동시) |
@@ -36,6 +37,15 @@
 - `ios/Shared/DrawingSessionModel.swift` — `DrawingSessionModel`
 - `ios/Shared/DrawingCanvasView.swift` — `AnnotatedCanvas`, `DrawingCanvasView`
 - `ios/Shared/SessionStore.swift` — `SessionStore`
+
+### PDF 필기
+
+PDF를 열어 페이지 위에 필기한다. 첫 화면·메뉴·공유·Files에서 연다. 페이지를 넘기면 페이지마다 필기가 따로 저장된다. 콘텐츠 크기(A)는 페이지 mediaBox이고, 화면(C)을 스크롤·줌하면 필기(B)가 같이 움직인다.
+
+- `ios/Shared/PDFPageRenderer.swift` — `PDFPageRenderer`
+- `ios/Shared/PDFAnnotationStore.swift` — `PDFAnnotationStore`
+- `ios/Shared/DrawingSessionModel.swift` — `startWithPDFData`, `goToNextPDFPage`
+- `ios/Laypen/ContentView.swift` — 페이지 이동 UI
 
 ### 근처 맥 찾기 · 코드 연결
 
