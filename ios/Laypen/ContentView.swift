@@ -333,13 +333,13 @@ struct ContentView: View {
                         get: { Double(session.displayScalePercent) },
                         set: { session.setDisplayScalePercent(Int($0.rounded())) }
                     ),
-                    in: 1...100,
+                    in: Double(CanvasViewport.minScalePercent)...Double(CanvasViewport.maxScalePercent),
                     step: 1
                 )
                 .frame(width: 160)
                 Text("\(session.displayScalePercent)%")
                     .font(.caption.monospacedDigit().weight(.semibold))
-                    .frame(width: 40, alignment: .trailing)
+                    .frame(width: 44, alignment: .trailing)
             }
         }
         .padding(.horizontal, 14)

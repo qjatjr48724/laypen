@@ -9,7 +9,7 @@ struct SessionMetadata: Codable, Equatable {
     var contentHeight: CGFloat? = nil
     var hasPDFDocument: Bool = false
     var pdfPageIndex: Int = 0
-    var pdfNavigationMode: PDFNavigationMode = .paginated
+    var pdfNavigationMode: PDFNavigationMode = .continuous
     var pdfSpreadMode: PDFSpreadMode = .single
     var displayScalePercent: Int = CanvasViewport.defaultScalePercent
 }

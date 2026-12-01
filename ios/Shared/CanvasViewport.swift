@@ -6,14 +6,16 @@ import Foundation
 /// 가운데 정렬은 UIScrollView처럼 `contentInset` + (보통 음수) `contentOffset`으로 맞춘다.
 /// SwiftUI 레이어는 `-contentOffset`만 쓰면 캔버스와 같은 위치에 온다.
 struct CanvasViewport: Equatable {
-    var zoomScale: CGFloat = 0.75
+    var zoomScale: CGFloat = 1
     var contentOffset: CGPoint = .zero
     /// DrawingCanvasView가 제스처와 싸우지 않도록, 값이 바뀔 때만 강제 적용한다.
     var applyToken: UInt = 0
 
     static let minZoom: CGFloat = 0.01
-    static let maxZoom: CGFloat = 5
-    static let defaultScalePercent = 75
+    static let maxZoom: CGFloat = 2
+    static let minScalePercent = 1
+    static let maxScalePercent = 200
+    static let defaultScalePercent = 100
 
     mutating func reset() {
         zoomScale = CGFloat(Self.defaultScalePercent) / 100
@@ -21,9 +23,9 @@ struct CanvasViewport: Equatable {
         bumpApplyToken()
     }
 
-    /// 화면 비율(1…100%)을 적용하고 가운데로 둔다. 100% = 콘텐츠 1x.
+    /// 화면 비율(1…200%)을 적용하고 가운데로 둔다. 100% = 콘텐츠 1x.
     mutating func applyDisplayPercent(_ percent: Int, content: CGSize, in view: CGSize) {
-        let clamped = min(100, max(1, percent))
+        let clamped = min(Self.maxScalePercent, max(Self.minScalePercent, percent))
         zoomScale = min(Self.maxZoom, max(Self.minZoom, CGFloat(clamped) / 100))
         center(content: content, in: view)
         bumpApplyToken()

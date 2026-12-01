@@ -28,9 +28,9 @@ final class DrawingSessionModel: ObservableObject {
     @Published var canRedo = false
     @Published var pdfPageIndex = 0
     @Published var pdfPageCount = 0
-    @Published var pdfNavigationMode: PDFNavigationMode = .paginated
+    @Published var pdfNavigationMode: PDFNavigationMode = .continuous
     @Published var pdfSpreadMode: PDFSpreadMode = .single
-    /// PDF·파일 화면 비율(1…100). 100 = 콘텐츠 1x. 기본 75.
+    /// PDF·파일 화면 비율(1…200). 100 = 콘텐츠 1x. 기본 100.
     @Published var displayScalePercent: Int = CanvasViewport.defaultScalePercent
     @Published var libraryDocuments: [LibraryDocument] = []
     @Published private(set) var currentDocumentID: UUID?
@@ -82,7 +82,7 @@ final class DrawingSessionModel: ObservableObject {
             documentTitle = "PDF"
             ensureCurrentDocument(kind: .pdf, title: documentTitle)
             let meta = sessionStore.loadMetadata()
-            pdfNavigationMode = meta?.pdfNavigationMode ?? .paginated
+            pdfNavigationMode = meta?.pdfNavigationMode ?? .continuous
             pdfSpreadMode = meta?.pdfSpreadMode ?? .single
             displayScalePercent = clampedScalePercent(meta?.displayScalePercent ?? CanvasViewport.defaultScalePercent)
             let page = min(max(meta?.pdfPageIndex ?? 0, 0), document.pageCount - 1)
@@ -189,7 +189,7 @@ final class DrawingSessionModel: ObservableObject {
         pdfPageCount = document.pageCount
         pageAnnotations = [:]
         pdfAnnotationStore.clear()
-        pdfNavigationMode = .paginated
+        pdfNavigationMode = .continuous
         pdfSpreadMode = .single
         displayScalePercent = CanvasViewport.defaultScalePercent
         rebuildPDFDisplay(focusPage: 0, resetViewport: true, saveCurrent: false)
@@ -544,7 +544,7 @@ final class DrawingSessionModel: ObservableObject {
     }
 
     private func clampedScalePercent(_ percent: Int) -> Int {
-        min(100, max(1, percent))
+        min(CanvasViewport.maxScalePercent, max(CanvasViewport.minScalePercent, percent))
     }
 
     private func photoTitle() -> String {
