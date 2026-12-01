@@ -28,14 +28,18 @@ final class DrawingSessionModel: ObservableObject {
     @Published var canRedo = false
     @Published var pdfPageIndex = 0
     @Published var pdfPageCount = 0
+    @Published var pdfNavigationMode: PDFNavigationMode = .paginated
+    @Published var pdfSpreadMode: PDFSpreadMode = .single
     @Published var libraryDocuments: [LibraryDocument] = []
     @Published private(set) var currentDocumentID: UUID?
 
     private var pdfDocument: PDFDocument?
     private var pageAnnotations: [Int: PDFPageAnnotation] = [:]
+    private var visiblePageFrames: [PDFPageFrame] = []
     private var documentKind: LibraryDocumentKind = .blank
     private var documentTitle = "빈 화면"
     private var pdfData: Data?
+    private var shouldFitViewportOnNextLayout = false
 
     private let strokeStore = StrokeStore()
     private let sessionStore = SessionStore()
@@ -76,8 +80,10 @@ final class DrawingSessionModel: ObservableObject {
             documentTitle = "PDF"
             ensureCurrentDocument(kind: .pdf, title: documentTitle)
             let meta = sessionStore.loadMetadata()
+            pdfNavigationMode = meta?.pdfNavigationMode ?? .paginated
+            pdfSpreadMode = meta?.pdfSpreadMode ?? .single
             let page = min(max(meta?.pdfPageIndex ?? 0, 0), document.pageCount - 1)
-            showPDFPage(page, resetViewport: false, saveCurrentPage: false)
+            rebuildPDFDisplay(focusPage: page, resetViewport: false, saveCurrent: false)
             return false
         }
 
@@ -179,7 +185,9 @@ final class DrawingSessionModel: ObservableObject {
         pdfPageCount = document.pageCount
         pageAnnotations = [:]
         pdfAnnotationStore.clear()
-        showPDFPage(0, resetViewport: true, saveCurrentPage: false)
+        pdfNavigationMode = .paginated
+        pdfSpreadMode = .single
+        rebuildPDFDisplay(focusPage: 0, resetViewport: true, saveCurrent: false)
         isMenuOpen = false
         isPlacingWhiteRect = false
         persist()
@@ -253,9 +261,11 @@ final class DrawingSessionModel: ObservableObject {
             pdfDocument = pdf
             pdfPageCount = pdf.pageCount
             pageAnnotations = loadPageAnnotations(from: folder)
+            pdfNavigationMode = document.pdfNavigationMode
+            pdfSpreadMode = document.pdfSpreadMode
             sessionStore.savePDFData(data)
             let page = min(max(document.pdfPageIndex, 0), pdf.pageCount - 1)
-            showPDFPage(page, resetViewport: true, saveCurrentPage: false)
+            rebuildPDFDisplay(focusPage: page, resetViewport: true, saveCurrent: false)
         case .photo, .blank:
             clearPDFDocument(keepAnnotations: false)
             pdfData = nil
@@ -306,13 +316,33 @@ final class DrawingSessionModel: ObservableObject {
     }
 
     func goToPreviousPDFPage() {
-        guard hasPDFDocument, pdfPageIndex > 0 else { return }
-        showPDFPage(pdfPageIndex - 1, resetViewport: true, saveCurrentPage: true)
+        guard hasPDFDocument, pdfNavigationMode == .paginated else { return }
+        let step = pdfSpreadMode == .twoPage ? 2 : 1
+        let next = max(0, pdfPageIndex - step)
+        guard next != pdfPageIndex else { return }
+        rebuildPDFDisplay(focusPage: next, resetViewport: true, saveCurrent: true)
     }
 
     func goToNextPDFPage() {
-        guard hasPDFDocument, pdfPageIndex + 1 < pdfPageCount else { return }
-        showPDFPage(pdfPageIndex + 1, resetViewport: true, saveCurrentPage: true)
+        guard hasPDFDocument, pdfNavigationMode == .paginated else { return }
+        let step = pdfSpreadMode == .twoPage ? 2 : 1
+        let next = min(pdfPageCount - 1, pdfPageIndex + step)
+        guard next != pdfPageIndex else { return }
+        rebuildPDFDisplay(focusPage: next, resetViewport: true, saveCurrent: true)
+    }
+
+    func setPDFNavigationMode(_ mode: PDFNavigationMode) {
+        guard hasPDFDocument, mode != pdfNavigationMode else { return }
+        rebuildPDFDisplay(focusPage: pdfPageIndex, resetViewport: true, saveCurrent: true) {
+            self.pdfNavigationMode = mode
+        }
+    }
+
+    func setPDFSpreadMode(_ mode: PDFSpreadMode) {
+        guard hasPDFDocument, mode != pdfSpreadMode else { return }
+        rebuildPDFDisplay(focusPage: pdfPageIndex, resetViewport: true, saveCurrent: true) {
+            self.pdfSpreadMode = mode
+        }
     }
 
     /// C(뷰 크기)만 갱신한다. A(콘텐츠)는 바꾸지 않아 필기가 화면에 고정되지 않는다.
@@ -326,6 +356,11 @@ final class DrawingSessionModel: ObservableObject {
             } else {
                 applyContentSize(size, resetViewport: false)
             }
+        }
+
+        if shouldFitViewportOnNextLayout, contentSize.width > 1, contentSize.height > 1 {
+            shouldFitViewportOnNextLayout = false
+            viewport.fitAndCenter(content: contentSize, in: size)
         }
     }
 
@@ -344,45 +379,79 @@ final class DrawingSessionModel: ObservableObject {
         documentTitle = title
     }
 
-    private func showPDFPage(_ index: Int, resetViewport: Bool, saveCurrentPage: Bool) {
+    private func rebuildPDFDisplay(
+        focusPage: Int,
+        resetViewport: Bool,
+        saveCurrent: Bool,
+        mutateModes: (() -> Void)? = nil
+    ) {
         guard let document = pdfDocument, document.pageCount > 0 else { return }
-        let page = min(max(index, 0), document.pageCount - 1)
 
-        if saveCurrentPage {
-            stashCurrentPageAnnotation()
+        if saveCurrent {
+            stashVisiblePDFAnnotations()
+        }
+        mutateModes?()
+
+        let page = min(max(focusPage, 0), document.pageCount - 1)
+        let layout = PDFPageRenderer.layout(
+            document: document,
+            navigation: pdfNavigationMode,
+            spread: pdfSpreadMode,
+            focusPage: page
+        )
+        guard !layout.frames.isEmpty else {
+            saveMessage = "PDF 페이지를 표시할 수 없습니다."
+            return
         }
 
-        guard let image = PDFPageRenderer.image(from: document, pageIndex: page) else {
+        // 여러 페이지를 한 장에 그릴 때는 메모리를 아끼기 위해 스케일 1을 쓴다.
+        let renderScale: CGFloat = layout.frames.count > 1 ? 1 : UIScreen.main.scale
+        guard let image = PDFPageRenderer.compositeImage(
+            document: document,
+            frames: layout.frames,
+            canvasSize: layout.size,
+            scale: renderScale
+        ) else {
             saveMessage = "PDF 페이지를 표시할 수 없습니다."
             return
         }
 
         pdfPageIndex = page
+        visiblePageFrames = layout.frames
         backgroundImage = image
         sessionStore.saveBackground(image)
-        applyContentSize(resolvedContentSize(for: image), resetViewport: resetViewport)
-        restorePageAnnotation(page)
+        applyContentSize(layout.size, resetViewport: resetViewport)
+        restoreVisiblePDFAnnotations()
         persist()
     }
 
-    private func stashCurrentPageAnnotation() {
-        guard hasPDFDocument else { return }
-        pageAnnotations[pdfPageIndex] = PDFPageAnnotation(
-            drawingData: drawing.dataRepresentation(),
-            shapes: shapes
-        )
+    private func stashVisiblePDFAnnotations() {
+        guard hasPDFDocument, !visiblePageFrames.isEmpty else {
+            if hasPDFDocument {
+                pageAnnotations[pdfPageIndex] = PDFPageAnnotation(
+                    drawingData: drawing.dataRepresentation(),
+                    shapes: shapes
+                )
+                pdfAnnotationStore.saveAll(pageAnnotations)
+            }
+            return
+        }
+
+        let drawings = PDFAnnotationLayout.splitDrawing(drawing, frames: visiblePageFrames)
+        let shapeBuckets = PDFAnnotationLayout.splitShapes(shapes, frames: visiblePageFrames)
+        for frame in visiblePageFrames {
+            let pageDrawing = drawings[frame.pageIndex] ?? PKDrawing()
+            pageAnnotations[frame.pageIndex] = PDFPageAnnotation(
+                drawingData: pageDrawing.dataRepresentation(),
+                shapes: shapeBuckets[frame.pageIndex] ?? []
+            )
+        }
         pdfAnnotationStore.saveAll(pageAnnotations)
     }
 
-    private func restorePageAnnotation(_ page: Int) {
-        if let saved = pageAnnotations[page],
-           let restored = try? PKDrawing(data: saved.drawingData) {
-            drawing = restored
-            shapes = saved.shapes
-        } else {
-            drawing = PKDrawing()
-            shapes = []
-        }
+    private func restoreVisiblePDFAnnotations() {
+        drawing = PDFAnnotationLayout.mergedDrawing(annotations: pageAnnotations, frames: visiblePageFrames)
+        shapes = PDFAnnotationLayout.mergedShapes(annotations: pageAnnotations, frames: visiblePageFrames)
         selectedShapeID = nil
         canUndo = false
         canRedo = false
@@ -393,6 +462,7 @@ final class DrawingSessionModel: ObservableObject {
         pdfPageCount = 0
         pdfPageIndex = 0
         pdfData = nil
+        visiblePageFrames = []
         if !keepAnnotations {
             pageAnnotations = [:]
             pdfAnnotationStore.clear()
@@ -410,8 +480,13 @@ final class DrawingSessionModel: ObservableObject {
     private func applyContentSize(_ size: CGSize, resetViewport: Bool) {
         guard size.width > 1, size.height > 1 else { return }
         contentSize = size
-        if resetViewport {
+        guard resetViewport else { return }
+        if canvasSize.width > 1, canvasSize.height > 1 {
+            shouldFitViewportOnNextLayout = false
+            viewport.fitAndCenter(content: size, in: canvasSize)
+        } else {
             viewport.reset()
+            shouldFitViewportOnNextLayout = true
         }
     }
 
@@ -431,7 +506,7 @@ final class DrawingSessionModel: ObservableObject {
 
     func persist() {
         if hasPDFDocument {
-            stashCurrentPageAnnotation()
+            stashVisiblePDFAnnotations()
         }
         strokeStore.replace(drawing)
         strokeStore.saveToDisk()
@@ -444,7 +519,9 @@ final class DrawingSessionModel: ObservableObject {
                 contentWidth: contentSize.width > 1 ? contentSize.width : nil,
                 contentHeight: contentSize.height > 1 ? contentSize.height : nil,
                 hasPDFDocument: hasPDFDocument,
-                pdfPageIndex: pdfPageIndex
+                pdfPageIndex: pdfPageIndex,
+                pdfNavigationMode: pdfNavigationMode,
+                pdfSpreadMode: pdfSpreadMode
             )
         )
         saveCurrentDocumentToLibrary()
@@ -461,7 +538,9 @@ final class DrawingSessionModel: ObservableObject {
             updatedAt: Date(),
             pdfPageIndex: pdfPageIndex,
             contentWidth: contentSize.width > 1 ? contentSize.width : nil,
-            contentHeight: contentSize.height > 1 ? contentSize.height : nil
+            contentHeight: contentSize.height > 1 ? contentSize.height : nil,
+            pdfNavigationMode: pdfNavigationMode,
+            pdfSpreadMode: pdfSpreadMode
         )
         library.upsert(record)
 

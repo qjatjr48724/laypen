@@ -68,9 +68,9 @@ struct DrawingCanvasView: UIViewRepresentable {
 
         context.coordinator.parent = self
         context.coordinator.canvas = canvas
-        // 제스처로 바뀐 뷰포트를 다시 setZoomScale로 밀어 넣지 않는다(좌상단 고정 원인).
-        // 바인딩이 1x·오프셋0으로 리셋된 경우에만 캔버스에 반영.
-        context.coordinator.applyIdentityViewportIfNeeded(on: canvas)
+        // 제스처로 바뀐 뷰포트를 다시 밀어 넣지 않는다.
+        // fit/center 등 프로그램이 applyToken을 올린 경우에만 강제 적용.
+        context.coordinator.applyProgrammaticViewportIfNeeded(on: canvas)
         context.coordinator.observeUndoManager(canvas.undoManager)
         context.coordinator.publishUndoState()
     }
@@ -92,6 +92,7 @@ struct DrawingCanvasView: UIViewRepresentable {
         private weak var observedUndoManager: UndoManager?
         private var undoObserverTokens: [NSObjectProtocol] = []
         private var isApplyingExternalViewport = false
+        private var lastAppliedViewportToken: UInt = .max
         private var didBindDrawingGesture = false
 
         /// 홀드→직선 스냅 상태
@@ -299,30 +300,37 @@ struct DrawingCanvasView: UIViewRepresentable {
             }
         }
 
-        /// 외부에서 1x로 리셋된 경우에만 캔버스에 적용 (핀치/팬은 캔버스→바인딩 단방향)
-        func applyIdentityViewportIfNeeded(on canvas: PKCanvasView) {
-            let wantsIdentity = parent.viewport.zoomScale <= CanvasViewport.minZoom + 0.01
-                && abs(parent.viewport.contentOffset.x) < 0.5
-                && abs(parent.viewport.contentOffset.y) < 0.5
-            guard wantsIdentity else { return }
-            guard abs(canvas.zoomScale - 1) > 0.01
-                || abs(canvas.contentOffset.x) > 0.5
-                || abs(canvas.contentOffset.y) > 0.5 else { return }
+        /// fit/center처럼 앱이 요청한 뷰포트만 캔버스에 반영 (핀치/팬은 캔버스→바인딩 단방향)
+        func applyProgrammaticViewportIfNeeded(on canvas: PKCanvasView) {
+            let token = parent.viewport.applyToken
+            guard token != lastAppliedViewportToken else { return }
+            lastAppliedViewportToken = token
 
             isApplyingExternalViewport = true
-            canvas.setZoomScale(1, animated: false)
-            canvas.contentOffset = .zero
             applyContentSize(parent.contentSize, on: canvas)
+            let zoom = min(
+                CanvasViewport.maxZoom,
+                max(CanvasViewport.minZoom, parent.viewport.zoomScale)
+            )
+            canvas.setZoomScale(zoom, animated: false)
+            let maxOffsetX = max(0, canvas.contentSize.width * canvas.zoomScale - canvas.bounds.width)
+            let maxOffsetY = max(0, canvas.contentSize.height * canvas.zoomScale - canvas.bounds.height)
+            let offset = CGPoint(
+                x: min(max(0, parent.viewport.contentOffset.x), maxOffsetX),
+                y: min(max(0, parent.viewport.contentOffset.y), maxOffsetY)
+            )
+            canvas.setContentOffset(offset, animated: false)
             isApplyingExternalViewport = false
         }
 
         private func publishViewport(from scrollView: UIScrollView) {
             guard !isApplyingExternalViewport else { return }
-            let next = CanvasViewport(
-                zoomScale: scrollView.zoomScale,
-                contentOffset: scrollView.contentOffset
-            )
-            if parent.viewport != next {
+            var next = parent.viewport
+            next.zoomScale = scrollView.zoomScale
+            next.contentOffset = scrollView.contentOffset
+            // applyToken은 유지해서 제스처 중 강제 재적용을 막는다.
+            if parent.viewport.zoomScale != next.zoomScale
+                || parent.viewport.contentOffset != next.contentOffset {
                 parent.viewport = next
             }
         }

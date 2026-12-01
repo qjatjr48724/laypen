@@ -9,6 +9,8 @@ struct SessionMetadata: Codable, Equatable {
     var contentHeight: CGFloat? = nil
     var hasPDFDocument: Bool = false
     var pdfPageIndex: Int = 0
+    var pdfNavigationMode: PDFNavigationMode = .paginated
+    var pdfSpreadMode: PDFSpreadMode = .single
 }
 
 /// 현재 작업 세션 메타데이터 + 배경 이미지·PDF 로컬 보관.

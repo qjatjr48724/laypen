@@ -176,30 +176,8 @@ private struct ShareDrawingView: View {
                 if model.hasPDFDocument {
                     VStack {
                         Spacer()
-                        HStack(spacing: 14) {
-                            Button {
-                                model.goToPreviousPDFPage()
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .frame(width: 36, height: 36)
-                            }
-                            .disabled(model.pdfPageIndex <= 0)
-
-                            Text("\(model.pdfPageIndex + 1) / \(model.pdfPageCount)")
-                                .font(.subheadline.monospacedDigit().weight(.semibold))
-
-                            Button {
-                                model.goToNextPDFPage()
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .frame(width: 36, height: 36)
-                            }
-                            .disabled(model.pdfPageIndex + 1 >= model.pdfPageCount)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThickMaterial, in: Capsule())
-                        .padding(.bottom, 12)
+                        sharePDFChrome
+                            .padding(.bottom, 12)
                     }
                 }
 
@@ -271,5 +249,84 @@ private struct ShareDrawingView: View {
             }
             .laypenShareSheet(image: $model.shareImage)
         }
+    }
+
+    private var sharePDFChrome: some View {
+        HStack(spacing: 10) {
+            if model.pdfNavigationMode == .paginated {
+                Button {
+                    model.goToPreviousPDFPage()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 32, height: 32)
+                }
+                .disabled(model.pdfPageIndex <= 0)
+
+                Text(sharePDFPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 64)
+
+                Button {
+                    model.goToNextPDFPage()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 32, height: 32)
+                }
+                .disabled(!shareCanGoNext)
+
+                Divider().frame(height: 18)
+            } else {
+                Text(sharePDFPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 64)
+
+                Divider().frame(height: 18)
+            }
+
+            Menu {
+                ForEach(PDFNavigationMode.allCases) { mode in
+                    Button {
+                        model.setPDFNavigationMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                    }
+                }
+            } label: {
+                Image(systemName: model.pdfNavigationMode.systemImage)
+                    .frame(width: 32, height: 32)
+            }
+
+            Menu {
+                ForEach(PDFSpreadMode.allCases) { mode in
+                    Button {
+                        model.setPDFSpreadMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                    }
+                }
+            } label: {
+                Image(systemName: model.pdfSpreadMode.systemImage)
+                    .frame(width: 32, height: 32)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThickMaterial, in: Capsule())
+    }
+
+    private var sharePDFPageLabel: String {
+        if model.pdfNavigationMode == .continuous {
+            return "\(model.pdfPageCount)쪽"
+        }
+        if model.pdfSpreadMode == .twoPage,
+           model.pdfPageIndex + 1 < model.pdfPageCount {
+            return "\(model.pdfPageIndex + 1)-\(model.pdfPageIndex + 2) / \(model.pdfPageCount)"
+        }
+        return "\(model.pdfPageIndex + 1) / \(model.pdfPageCount)"
+    }
+
+    private var shareCanGoNext: Bool {
+        let step = model.pdfSpreadMode == .twoPage ? 2 : 1
+        return model.pdfPageIndex + step < model.pdfPageCount
     }
 }

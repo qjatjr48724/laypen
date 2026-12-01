@@ -15,6 +15,8 @@ struct LibraryDocument: Identifiable, Codable, Equatable {
     var pdfPageIndex: Int
     var contentWidth: CGFloat?
     var contentHeight: CGFloat?
+    var pdfNavigationMode: PDFNavigationMode = .paginated
+    var pdfSpreadMode: PDFSpreadMode = .single
 
     var subtitle: String {
         switch kind {

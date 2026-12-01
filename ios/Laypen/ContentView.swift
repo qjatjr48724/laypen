@@ -251,32 +251,93 @@ struct ContentView: View {
     }
 
     private var pdfPageChrome: some View {
-        HStack(spacing: 14) {
-            Button {
-                session.goToPreviousPDFPage()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 36, height: 36)
+        HStack(spacing: 10) {
+            if session.pdfNavigationMode == .paginated {
+                Button {
+                    session.goToPreviousPDFPage()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .disabled(session.pdfPageIndex <= 0)
             }
-            .disabled(session.pdfPageIndex <= 0)
 
-            Text("\(session.pdfPageIndex + 1) / \(session.pdfPageCount)")
+            Text(pdfPageLabel)
                 .font(.subheadline.monospacedDigit().weight(.semibold))
-                .frame(minWidth: 72)
+                .frame(minWidth: 64)
 
-            Button {
-                session.goToNextPDFPage()
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 36, height: 36)
+            if session.pdfNavigationMode == .paginated {
+                Button {
+                    session.goToNextPDFPage()
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                }
+                .disabled(!canGoNextPDFPage)
             }
-            .disabled(session.pdfPageIndex + 1 >= session.pdfPageCount)
+
+            Divider()
+                .frame(height: 18)
+
+            Menu {
+                ForEach(PDFNavigationMode.allCases) { mode in
+                    Button {
+                        session.setPDFNavigationMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                        if session.pdfNavigationMode == mode {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            } label: {
+                Label(session.pdfNavigationMode.title, systemImage: session.pdfNavigationMode.systemImage)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 32, height: 32)
+            }
+            .accessibilityLabel("페이지 넘김 방식")
+            .accessibilityValue(session.pdfNavigationMode.title)
+
+            Menu {
+                ForEach(PDFSpreadMode.allCases) { mode in
+                    Button {
+                        session.setPDFSpreadMode(mode)
+                    } label: {
+                        Label(mode.title, systemImage: mode.systemImage)
+                        if session.pdfSpreadMode == mode {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            } label: {
+                Label(session.pdfSpreadMode.title, systemImage: session.pdfSpreadMode.systemImage)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 32, height: 32)
+            }
+            .accessibilityLabel("단면 양면")
+            .accessibilityValue(session.pdfSpreadMode.title)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.ultraThickMaterial, in: Capsule())
+    }
+
+    private var pdfPageLabel: String {
+        if session.pdfNavigationMode == .continuous {
+            return "\(session.pdfPageCount)쪽"
+        }
+        if session.pdfSpreadMode == .twoPage,
+           session.pdfPageIndex + 1 < session.pdfPageCount {
+            return "\(session.pdfPageIndex + 1)-\(session.pdfPageIndex + 2) / \(session.pdfPageCount)"
+        }
+        return "\(session.pdfPageIndex + 1) / \(session.pdfPageCount)"
+    }
+
+    private var canGoNextPDFPage: Bool {
+        let step = session.pdfSpreadMode == .twoPage ? 2 : 1
+        return session.pdfPageIndex + step < session.pdfPageCount
     }
 
     private func openMacLink(preferredName: String?, autoConnect: Bool) {

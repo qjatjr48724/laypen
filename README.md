@@ -41,12 +41,13 @@
 
 ### PDF 필기
 
-PDF를 열어 페이지 위에 필기한다. 첫 화면·메뉴·공유·Files에서 연다. 페이지를 넘기면 페이지마다 필기가 따로 저장된다. 콘텐츠 크기(A)는 페이지 mediaBox이고, 화면(C)을 스크롤·줌하면 필기(B)가 같이 움직인다.
+PDF를 열어 페이지 위에 필기한다. 첫 화면·메뉴·공유·Files에서 연다. 열면 페이지가 화면 가운데에 맞게 보이고, 하단에서 **페이지 넘김/스크롤**, **단면/양면**을 고른다. 페이지마다 필기가 따로 저장된다. 콘텐츠 크기(A)는 보이는 페이지 레이아웃이고, 화면(C)을 스크롤·줌하면 필기(B)가 같이 움직인다.
 
 - `ios/Shared/PDFPageRenderer.swift` — `PDFPageRenderer`
+- `ios/Shared/PDFDisplayMode.swift` — `PDFNavigationMode`, `PDFSpreadMode`
 - `ios/Shared/PDFAnnotationStore.swift` — `PDFAnnotationStore`
-- `ios/Shared/DrawingSessionModel.swift` — `startWithPDFData`, `goToNextPDFPage`
-- `ios/Laypen/ContentView.swift` — 페이지 이동 UI
+- `ios/Shared/DrawingSessionModel.swift` — `startWithPDFData`, `setPDFNavigationMode`
+- `ios/Laypen/ContentView.swift` — 페이지·보기 모드 UI
 
 ### 근처 맥 찾기 · 코드 연결
 
