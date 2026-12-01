@@ -83,7 +83,7 @@ final class ShareViewController: UIViewController {
 
     private func presentDrawing(for image: UIImage) {
         let model = DrawingSessionModel()
-        model.setBackground(image)
+        model.startWithPhoto(image, title: "공유 사진")
         let root = ShareDrawingView(model: model) { [weak self] in
             self?.finish()
         }
