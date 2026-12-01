@@ -32,6 +32,7 @@ struct ContentView: View {
                 HomeView(
                     colorTheme: colorTheme,
                     savedPeers: savedPeers,
+                    recentDocuments: session.libraryDocuments,
                     onConnectSaved: { peer in
                         openMacLink(preferredName: peer.name, autoConnect: true)
                     },
@@ -42,14 +43,18 @@ struct ContentView: View {
                         session.startBlankCanvas()
                         destination = .canvas
                     },
-                    onPickPhoto: { image in
-                        session.startWithPhoto(image)
-                        destination = .canvas
-                    },
-                    onPickPDF: { url in
-                        if session.startWithPDFURL(url) {
+                    onImportFile: { url in
+                        if session.startWithFileURL(url) {
                             destination = .canvas
                         }
+                    },
+                    onOpenDocument: { document in
+                        if session.openLibraryDocument(document) {
+                            destination = .canvas
+                        }
+                    },
+                    onDeleteDocument: { document in
+                        session.deleteLibraryDocument(document)
                     }
                 )
             case .canvas:
@@ -60,6 +65,7 @@ struct ContentView: View {
         .onAppear {
             let openedFromShare = session.bootstrap()
             refreshSavedPeers()
+            session.refreshLibrary()
             if openedFromShare {
                 destination = .canvas
             }
@@ -69,9 +75,7 @@ struct ContentView: View {
                 destination = .canvas
                 return
             }
-            // Files 등에서 PDF를 Laypen으로 연 경우
-            if url.isFileURL, url.pathExtension.lowercased() == "pdf",
-               session.startWithPDFURL(url) {
+            if url.isFileURL, session.startWithFileURL(url) {
                 destination = .canvas
             }
         }
@@ -109,6 +113,16 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
+            VStack {
+                HStack {
+                    homeButton
+                    Spacer()
+                }
+                Spacer()
+            }
+            .padding(.top, 12)
+            .padding(.leading, 16)
+
             if session.isPlacingWhiteRect {
                 VStack {
                     Text("드래그로 상자 크기 지정")
@@ -116,7 +130,7 @@ struct ContentView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .background(.ultraThickMaterial, in: Capsule())
-                        .padding(.top, 12)
+                        .padding(.top, 56)
                     Spacer()
                 }
                 .allowsHitTesting(false)
@@ -156,12 +170,6 @@ struct ContentView: View {
                     onConnectMac: {
                         openMacLink(preferredName: nil, autoConnect: false)
                     },
-                    onGoHome: {
-                        session.persist()
-                        session.isMenuOpen = false
-                        refreshSavedPeers()
-                        destination = .home
-                    },
                     availableHeight: maxHeight
                 )
             }
@@ -183,11 +191,11 @@ struct ContentView: View {
         }
         .fileImporter(
             isPresented: $showPDFImporter,
-            allowedContentTypes: [.pdf],
+            allowedContentTypes: [.pdf, .image],
             allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            _ = session.startWithPDFURL(url)
+            _ = session.startWithFileURL(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             session.persist()
@@ -213,6 +221,26 @@ struct ContentView: View {
             Text(session.saveMessage ?? "")
         }
         .laypenShareSheet(image: $session.shareImage)
+    }
+
+    private var homeButton: some View {
+        Button {
+            session.returnToHome()
+            refreshSavedPeers()
+            destination = .home
+        } label: {
+            Image(systemName: "house.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(.ultraThickMaterial, in: Circle())
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("첫 화면")
     }
 
     private var pdfPageChrome: some View {

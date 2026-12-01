@@ -1,4 +1,3 @@
-import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,89 +5,100 @@ import UniformTypeIdentifiers
 struct HomeView: View {
     @Binding var colorTheme: AppColorTheme
     var savedPeers: [LinkTrustStore.SavedPeer]
+    var recentDocuments: [LibraryDocument]
     var onConnectSaved: (LinkTrustStore.SavedPeer) -> Void
     var onConnectOtherMac: () -> Void
     var onBlankCanvas: () -> Void
-    var onPickPhoto: (UIImage) -> Void
-    var onPickPDF: (URL) -> Void
+    var onImportFile: (URL) -> Void
+    var onOpenDocument: (LibraryDocument) -> Void
+    var onDeleteDocument: (LibraryDocument) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var photoItem: PhotosPickerItem?
-    @State private var showPDFImporter = false
+    @State private var showFileImporter = false
 
     var body: some View {
         ZStack {
             background
                 .ignoresSafeArea()
 
-            VStack(spacing: 28) {
-                VStack(spacing: 8) {
-                    Text("Laypen")
-                        .font(.system(size: 42, weight: .semibold, design: .serif))
-                        .foregroundStyle(.primary)
-                    Text("무엇을 할까요?")
-                        .font(.system(.body, design: .rounded))
-                        .foregroundStyle(.secondary)
-                }
+            ScrollView {
+                VStack(spacing: 28) {
+                    VStack(spacing: 8) {
+                        Text("Laypen")
+                            .font(.system(size: 42, weight: .semibold, design: .serif))
+                            .foregroundStyle(.primary)
+                        Text("무엇을 할까요?")
+                            .font(.system(.body, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 24)
 
-                VStack(spacing: 10) {
-                    if savedPeers.isEmpty {
-                        homeButton(
-                            title: "맥에 연결",
-                            subtitle: "근처 맥을 찾아 필기·조작합니다",
-                            systemImage: "laptopcomputer",
-                            style: .regular,
-                            action: onConnectOtherMac
-                        )
-                    } else {
-                        ForEach(savedPeers) { peer in
+                    VStack(spacing: 10) {
+                        if savedPeers.isEmpty {
                             homeButton(
-                                title: "\(peer.name)에 연결",
-                                subtitle: "저장해 둔 맥으로 바로 붙습니다",
+                                title: "맥에 연결",
+                                subtitle: "근처 맥을 찾아 필기·조작합니다",
                                 systemImage: "laptopcomputer",
-                                style: .savedPeer,
-                                badge: "저장됨",
-                                action: { onConnectSaved(peer) }
+                                style: .regular,
+                                action: onConnectOtherMac
+                            )
+                        } else {
+                            ForEach(savedPeers) { peer in
+                                homeButton(
+                                    title: "\(peer.name)에 연결",
+                                    subtitle: "저장해 둔 맥으로 바로 붙습니다",
+                                    systemImage: "laptopcomputer",
+                                    style: .savedPeer,
+                                    badge: "저장됨",
+                                    action: { onConnectSaved(peer) }
+                                )
+                            }
+                            homeButton(
+                                title: "다른 맥에 연결",
+                                subtitle: "목록에서 새 맥을 고릅니다",
+                                systemImage: "laptopcomputer.and.iphone",
+                                style: .regular,
+                                action: onConnectOtherMac
                             )
                         }
+
                         homeButton(
-                            title: "다른 맥에 연결",
-                            subtitle: "목록에서 새 맥을 고릅니다",
-                            systemImage: "laptopcomputer.and.iphone",
+                            title: "빈 화면에서 필기",
+                            subtitle: "흰 캔버스를 엽니다",
+                            systemImage: "square.and.pencil",
                             style: .regular,
-                            action: onConnectOtherMac
+                            action: onBlankCanvas
+                        )
+
+                        homeButton(
+                            title: "파일 불러오기",
+                            subtitle: "사진 또는 PDF를 열어 필기합니다",
+                            systemImage: "folder",
+                            style: .regular,
+                            action: { showFileImporter = true }
                         )
                     }
+                    .frame(maxWidth: 380)
 
-                    homeButton(
-                        title: "빈 화면에서 필기",
-                        subtitle: "흰 캔버스를 엽니다",
-                        systemImage: "square.and.pencil",
-                        style: .regular,
-                        action: onBlankCanvas
-                    )
+                    if !recentDocuments.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("최근 파일")
+                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
 
-                    PhotosPicker(selection: $photoItem, matching: .images) {
-                        homeLabel(
-                            title: "사진 선택해서 필기",
-                            subtitle: "앨범에서 고른 이미지 위에 그립니다",
-                            systemImage: "photo.on.rectangle.angled",
-                            style: .regular
-                        )
+                            ForEach(recentDocuments) { document in
+                                recentRow(document)
+                            }
+                        }
+                        .frame(maxWidth: 380)
+                        .padding(.top, 8)
                     }
-                    .buttonStyle(.plain)
-
-                    homeButton(
-                        title: "PDF 열어서 필기",
-                        subtitle: "파일을 열고 페이지 위에 그립니다",
-                        systemImage: "doc.richtext",
-                        style: .regular,
-                        action: { showPDFImporter = true }
-                    )
                 }
-                .frame(maxWidth: 380)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 40)
             }
-            .padding(.horizontal, 28)
 
             VStack {
                 HStack {
@@ -100,23 +110,79 @@ struct HomeView: View {
             .padding(.top, 12)
             .padding(.trailing, 16)
         }
-        .onChange(of: photoItem) { _, newItem in
-            Task {
-                guard let newItem,
-                      let data = try? await newItem.loadTransferable(type: Data.self),
-                      let image = UIImage(data: data) else { return }
-                onPickPhoto(image)
-                photoItem = nil
-            }
-        }
         .fileImporter(
-            isPresented: $showPDFImporter,
-            allowedContentTypes: [.pdf],
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.pdf, .image],
             allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            onPickPDF(url)
+            onImportFile(url)
         }
+    }
+
+    private func recentRow(_ document: LibraryDocument) -> some View {
+        Button {
+            onOpenDocument(document)
+        } label: {
+            HStack(spacing: 12) {
+                recentThumbnail(document)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(document.title)
+                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text("\(document.subtitle) · \(relativeDate(document.updatedAt))")
+                        .font(.system(.caption, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(.secondarySystemGroupedBackground))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(role: .destructive) {
+                onDeleteDocument(document)
+            } label: {
+                Label("삭제", systemImage: "trash")
+            }
+        }
+    }
+
+    private func recentThumbnail(_ document: LibraryDocument) -> some View {
+        Group {
+            if let image = DocumentLibrary.shared.thumbnail(for: document.id) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: document.systemImage)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .background(Color.accentColor.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func relativeDate(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     private var background: some View {

@@ -28,15 +28,21 @@ final class DrawingSessionModel: ObservableObject {
     @Published var canRedo = false
     @Published var pdfPageIndex = 0
     @Published var pdfPageCount = 0
+    @Published var libraryDocuments: [LibraryDocument] = []
+    @Published private(set) var currentDocumentID: UUID?
 
     private var pdfDocument: PDFDocument?
     private var pageAnnotations: [Int: PDFPageAnnotation] = [:]
+    private var documentKind: LibraryDocumentKind = .blank
+    private var documentTitle = "빈 화면"
+    private var pdfData: Data?
 
     private let strokeStore = StrokeStore()
     private let sessionStore = SessionStore()
     private let shapeStore = ShapeStore()
     private let toolSettingsStore = ToolSettingsStore()
     private let pdfAnnotationStore = PDFAnnotationStore()
+    private let library = DocumentLibrary.shared
 
     var currentTool: PKTool {
         settings.makeTool(for: settings.selectedTool)
@@ -48,20 +54,27 @@ final class DrawingSessionModel: ObservableObject {
     @discardableResult
     func bootstrap() -> Bool {
         settings = toolSettingsStore.load()
-        strokeStore.loadFromDisk()
-        drawing = strokeStore.drawing
-        shapes = shapeStore.load()
-        pageAnnotations = pdfAnnotationStore.loadAll()
+        refreshLibrary()
 
         if consumePendingShareIfNeeded() {
             return true
         }
 
+        // 활성 세션이 있으면 이어서, 없으면 홈에서 고르도록 비운다.
+        strokeStore.loadFromDisk()
+        drawing = strokeStore.drawing
+        shapes = shapeStore.load()
+        pageAnnotations = pdfAnnotationStore.loadAll()
+
         if let pdfData = sessionStore.loadPDFData(),
            let document = PDFDocument(data: pdfData),
            document.pageCount > 0 {
+            self.pdfData = pdfData
             pdfDocument = document
             pdfPageCount = document.pageCount
+            documentKind = .pdf
+            documentTitle = "PDF"
+            ensureCurrentDocument(kind: .pdf, title: documentTitle)
             let meta = sessionStore.loadMetadata()
             let page = min(max(meta?.pdfPageIndex ?? 0, 0), document.pageCount - 1)
             showPDFPage(page, resetViewport: false, saveCurrentPage: false)
@@ -70,48 +83,60 @@ final class DrawingSessionModel: ObservableObject {
 
         if let image = sessionStore.loadBackground() {
             backgroundImage = image
+            documentKind = .photo
+            documentTitle = "사진"
+            ensureCurrentDocument(kind: .photo, title: documentTitle)
             applyContentSize(resolvedContentSize(for: image), resetViewport: false)
         } else if let meta = sessionStore.loadMetadata(),
                   let width = meta.contentWidth, let height = meta.contentHeight,
                   width > 1, height > 1 {
             contentSize = CGSize(width: width, height: height)
+            documentKind = .blank
+            documentTitle = "빈 화면"
+            ensureCurrentDocument(kind: .blank, title: documentTitle)
         }
         return false
+    }
+
+    func refreshLibrary() {
+        libraryDocuments = library.list()
     }
 
     /// 공유 확장에서 넘긴 PDF/이미지를 불러온다. 성공 시 true.
     @discardableResult
     func consumePendingShareIfNeeded() -> Bool {
         if let pdfData = ShareHandoff.loadPendingPDF(),
-           startWithPDFData(pdfData) {
+           startWithPDFData(pdfData, title: "공유 PDF") {
             ShareHandoff.clearPendingPDF()
             ShareHandoff.clearPendingImage()
             isMenuOpen = false
             return true
         }
         guard let pending = ShareHandoff.loadPendingImage() else { return false }
-        clearPDFDocument(keepAnnotations: false)
-        setBackground(pending)
+        startWithPhoto(pending, title: "공유 사진")
         ShareHandoff.clearPendingImage()
         isMenuOpen = false
         return true
     }
 
-    func setBackground(_ image: UIImage) {
-        clearPDFDocument(keepAnnotations: false)
-        backgroundImage = image
-        sessionStore.saveBackground(image)
-        applyContentSize(resolvedContentSize(for: image), resetViewport: true)
+    /// 첫 화면으로 돌아갈 때 현재 문서를 라이브러리에 남긴다.
+    func returnToHome() {
+        persist()
+        isMenuOpen = false
+        isPlacingWhiteRect = false
+        refreshLibrary()
     }
 
     /// 첫 화면에서 빈 흰 캔버스를 연다.
     func startBlankCanvas() {
+        beginNewDocument(kind: .blank, title: blankTitle())
         clearPDFDocument(keepAnnotations: false)
         drawing = PKDrawing()
         shapes = []
         selectedShapeID = nil
         backgroundImage = nil
         sessionStore.clearBackground()
+        sessionStore.clearPDFData()
         contentSize = .zero
         viewport.reset()
         isMenuOpen = false
@@ -119,13 +144,15 @@ final class DrawingSessionModel: ObservableObject {
         persist()
     }
 
-    /// 첫 화면에서 고른 사진 위에 필기한다.
-    func startWithPhoto(_ image: UIImage) {
+    /// 사진 위에 필기한다.
+    func startWithPhoto(_ image: UIImage, title: String? = nil) {
+        beginNewDocument(kind: .photo, title: title ?? photoTitle())
         clearPDFDocument(keepAnnotations: false)
         drawing = PKDrawing()
         shapes = []
         selectedShapeID = nil
         backgroundImage = image
+        sessionStore.clearPDFData()
         sessionStore.saveBackground(image)
         applyContentSize(resolvedContentSize(for: image), resetViewport: true)
         isMenuOpen = false
@@ -135,16 +162,18 @@ final class DrawingSessionModel: ObservableObject {
 
     /// 파일/공유로 받은 PDF를 연다.
     @discardableResult
-    func startWithPDFData(_ data: Data) -> Bool {
+    func startWithPDFData(_ data: Data, title: String? = nil) -> Bool {
         guard let document = PDFDocument(data: data), document.pageCount > 0 else {
             saveMessage = "PDF를 열 수 없습니다."
             return false
         }
+        beginNewDocument(kind: .pdf, title: title ?? "PDF")
         clearPDFDocument(keepAnnotations: false)
         drawing = PKDrawing()
         shapes = []
         selectedShapeID = nil
         sessionStore.clearBackground()
+        pdfData = data
         sessionStore.savePDFData(data)
         pdfDocument = document
         pdfPageCount = document.pageCount
@@ -169,7 +198,111 @@ final class DrawingSessionModel: ObservableObject {
             saveMessage = "PDF를 읽을 수 없습니다."
             return false
         }
-        return startWithPDFData(data)
+        let title = url.deletingPathExtension().lastPathComponent
+        return startWithPDFData(data, title: title.isEmpty ? "PDF" : title)
+    }
+
+    @discardableResult
+    func startWithFileURL(_ url: URL) -> Bool {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        let title = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" {
+            guard let data = try? Data(contentsOf: url) else {
+                saveMessage = "PDF를 읽을 수 없습니다."
+                return false
+            }
+            return startWithPDFData(data, title: title.isEmpty ? "PDF" : title)
+        }
+        guard let data = try? Data(contentsOf: url),
+              let image = UIImage(data: data) else {
+            saveMessage = "파일을 열 수 없습니다."
+            return false
+        }
+        startWithPhoto(image, title: title.isEmpty ? "사진" : title)
+        return true
+    }
+
+    @discardableResult
+    func openLibraryDocument(_ document: LibraryDocument) -> Bool {
+        persist()
+        guard let folder = library.documentURL(for: document.id) else { return false }
+
+        currentDocumentID = document.id
+        documentKind = document.kind
+        documentTitle = document.title
+        isMenuOpen = false
+        isPlacingWhiteRect = false
+        selectedShapeID = nil
+        viewport.reset()
+
+        switch document.kind {
+        case .pdf:
+            let pdfURL = folder.appendingPathComponent("document.pdf")
+            guard let data = try? Data(contentsOf: pdfURL),
+                  let pdf = PDFDocument(data: data), pdf.pageCount > 0 else {
+                saveMessage = "저장된 PDF를 열 수 없습니다."
+                return false
+            }
+            pdfData = data
+            pdfDocument = pdf
+            pdfPageCount = pdf.pageCount
+            pageAnnotations = loadPageAnnotations(from: folder)
+            sessionStore.savePDFData(data)
+            let page = min(max(document.pdfPageIndex, 0), pdf.pageCount - 1)
+            showPDFPage(page, resetViewport: true, saveCurrentPage: false)
+        case .photo, .blank:
+            clearPDFDocument(keepAnnotations: false)
+            pdfData = nil
+            sessionStore.clearPDFData()
+            let backgroundURL = folder.appendingPathComponent("background.jpg")
+            if let data = try? Data(contentsOf: backgroundURL),
+               let image = UIImage(data: data) {
+                backgroundImage = image
+                sessionStore.saveBackground(image)
+                applyContentSize(resolvedContentSize(for: image), resetViewport: true)
+            } else {
+                backgroundImage = nil
+                sessionStore.clearBackground()
+                if let width = document.contentWidth, let height = document.contentHeight,
+                   width > 1, height > 1 {
+                    contentSize = CGSize(width: width, height: height)
+                } else {
+                    contentSize = .zero
+                }
+            }
+            let drawingURL = folder.appendingPathComponent("drawing.drawing")
+            if let data = try? Data(contentsOf: drawingURL),
+               let restored = try? PKDrawing(data: data) {
+                drawing = restored
+            } else {
+                drawing = PKDrawing()
+            }
+            let shapesURL = folder.appendingPathComponent("shapes.json")
+            if let data = try? Data(contentsOf: shapesURL),
+               let restored = try? JSONDecoder().decode([WhiteRectShape].self, from: data) {
+                shapes = restored
+            } else {
+                shapes = []
+            }
+        }
+
+        persist()
+        refreshLibrary()
+        return true
+    }
+
+    func deleteLibraryDocument(_ document: LibraryDocument) {
+        if currentDocumentID == document.id {
+            currentDocumentID = nil
+        }
+        library.remove(id: document.id)
+        refreshLibrary()
     }
 
     func goToPreviousPDFPage() {
@@ -194,6 +327,21 @@ final class DrawingSessionModel: ObservableObject {
                 applyContentSize(size, resetViewport: false)
             }
         }
+    }
+
+    private func beginNewDocument(kind: LibraryDocumentKind, title: String) {
+        persist()
+        currentDocumentID = UUID()
+        documentKind = kind
+        documentTitle = title
+    }
+
+    private func ensureCurrentDocument(kind: LibraryDocumentKind, title: String) {
+        if currentDocumentID == nil {
+            currentDocumentID = UUID()
+        }
+        documentKind = kind
+        documentTitle = title
     }
 
     private func showPDFPage(_ index: Int, resetViewport: Bool, saveCurrentPage: Bool) {
@@ -244,7 +392,7 @@ final class DrawingSessionModel: ObservableObject {
         pdfDocument = nil
         pdfPageCount = 0
         pdfPageIndex = 0
-        sessionStore.clearPDFData()
+        pdfData = nil
         if !keepAnnotations {
             pageAnnotations = [:]
             pdfAnnotationStore.clear()
@@ -267,6 +415,20 @@ final class DrawingSessionModel: ObservableObject {
         }
     }
 
+    private func photoTitle() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.dateFormat = "M/d HH:mm"
+        return "사진 \(formatter.string(from: Date()))"
+    }
+
+    private func blankTitle() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ko_KR")
+        formatter.dateFormat = "M/d HH:mm"
+        return "빈 화면 \(formatter.string(from: Date()))"
+    }
+
     func persist() {
         if hasPDFDocument {
             stashCurrentPageAnnotation()
@@ -285,6 +447,77 @@ final class DrawingSessionModel: ObservableObject {
                 pdfPageIndex: pdfPageIndex
             )
         )
+        saveCurrentDocumentToLibrary()
+    }
+
+    private func saveCurrentDocumentToLibrary() {
+        guard let id = currentDocumentID,
+              let folder = library.ensureDocumentFolder(id: id) else { return }
+
+        let record = LibraryDocument(
+            id: id,
+            title: documentTitle,
+            kind: documentKind,
+            updatedAt: Date(),
+            pdfPageIndex: pdfPageIndex,
+            contentWidth: contentSize.width > 1 ? contentSize.width : nil,
+            contentHeight: contentSize.height > 1 ? contentSize.height : nil
+        )
+        library.upsert(record)
+
+        let drawingURL = folder.appendingPathComponent("drawing.drawing")
+        try? drawing.dataRepresentation().write(to: drawingURL, options: .atomic)
+
+        let shapesURL = folder.appendingPathComponent("shapes.json")
+        if let data = try? JSONEncoder().encode(shapes) {
+            try? data.write(to: shapesURL, options: .atomic)
+        }
+
+        let backgroundURL = folder.appendingPathComponent("background.jpg")
+        if let image = backgroundImage,
+           let data = image.jpegData(compressionQuality: 0.9) {
+            try? data.write(to: backgroundURL, options: .atomic)
+            library.saveThumbnail(image, for: id)
+        } else {
+            try? FileManager.default.removeItem(at: backgroundURL)
+            library.saveThumbnail(nil, for: id)
+        }
+
+        let pdfURL = folder.appendingPathComponent("document.pdf")
+        if let pdfData {
+            try? pdfData.write(to: pdfURL, options: .atomic)
+            savePageAnnotations(pageAnnotations, to: folder)
+        } else {
+            try? FileManager.default.removeItem(at: pdfURL)
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent("pdf-page-annotations.json"))
+        }
+
+        refreshLibrary()
+    }
+
+    private func savePageAnnotations(_ annotations: [Int: PDFPageAnnotation], to folder: URL) {
+        var raw: [String: PDFPageAnnotation] = [:]
+        for (index, value) in annotations {
+            raw[String(index)] = value
+        }
+        let url = folder.appendingPathComponent("pdf-page-annotations.json")
+        guard let data = try? JSONEncoder().encode(raw) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func loadPageAnnotations(from folder: URL) -> [Int: PDFPageAnnotation] {
+        let url = folder.appendingPathComponent("pdf-page-annotations.json")
+        guard let data = try? Data(contentsOf: url),
+              let raw = try? JSONDecoder().decode([String: PDFPageAnnotation].self, from: data) else {
+            return [:]
+        }
+        var result: [Int: PDFPageAnnotation] = [:]
+        for (key, value) in raw {
+            if let index = Int(key) {
+                result[index] = value
+            }
+        }
+        return result
     }
 
     func persistSettings() {
