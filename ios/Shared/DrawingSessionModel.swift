@@ -367,7 +367,11 @@ final class DrawingSessionModel: ObservableObject {
         let content = contentSize
         // onAppear/onChange 중 @Published 변경 경고를 피한다.
         DispatchQueue.main.async { [weak self] in
-            self?.viewport.fitAndCenter(content: content, in: size)
+            guard let self else { return }
+            // 한 프레임 더 기다려 bounds가 잡힌 뒤 가운데 정렬한다.
+            DispatchQueue.main.async {
+                self.viewport.fitAndCenter(content: content, in: self.canvasSize.width > 1 ? self.canvasSize : size)
+            }
         }
     }
 
@@ -488,12 +492,13 @@ final class DrawingSessionModel: ObservableObject {
         guard size.width > 1, size.height > 1 else { return }
         contentSize = size
         guard resetViewport else { return }
+        // 레이아웃이 안정된 뒤 한 번 더 맞춰, 홈→캔버스 전환 직후 잘못된 크기로
+        // 맞춰지는 경우를 줄인다.
+        shouldFitViewportOnNextLayout = true
         if canvasSize.width > 1, canvasSize.height > 1 {
-            shouldFitViewportOnNextLayout = false
             viewport.fitAndCenter(content: size, in: canvasSize)
         } else {
             viewport.reset()
-            shouldFitViewportOnNextLayout = true
         }
     }
 

@@ -316,7 +316,7 @@ struct ContentView: View {
                     .labelStyle(.iconOnly)
                     .frame(width: 32, height: 32)
             }
-            .accessibilityLabel("단면 양면")
+            .accessibilityLabel("보기 방향")
             .accessibilityValue(session.pdfSpreadMode.title)
         }
         .padding(.horizontal, 12)

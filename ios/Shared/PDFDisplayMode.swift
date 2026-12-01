@@ -22,7 +22,7 @@ enum PDFNavigationMode: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-/// PDF를 한 장씩 볼지, 두 장씩(양면) 볼지.
+/// PDF를 한 장씩 볼지, 두 장씩 볼지.
 enum PDFSpreadMode: String, Codable, CaseIterable, Identifiable {
     case single
     case twoPage
@@ -31,8 +31,8 @@ enum PDFSpreadMode: String, Codable, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .single: return "단면"
-        case .twoPage: return "양면"
+        case .single: return "한쪽으로 보기"
+        case .twoPage: return "양쪽으로 보기"
         }
     }
 

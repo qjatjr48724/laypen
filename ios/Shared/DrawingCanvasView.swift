@@ -313,29 +313,59 @@ struct DrawingCanvasView: UIViewRepresentable {
                 max(CanvasViewport.minZoom, parent.viewport.zoomScale)
             )
             canvas.setZoomScale(zoom, animated: false)
-            let maxOffsetX = max(0, canvas.contentSize.width * canvas.zoomScale - canvas.bounds.width)
-            let maxOffsetY = max(0, canvas.contentSize.height * canvas.zoomScale - canvas.bounds.height)
+            applyCenterInset(on: canvas)
+            let minOffsetX = -canvas.contentInset.left
+            let minOffsetY = -canvas.contentInset.top
+            let maxOffsetX = max(
+                minOffsetX,
+                canvas.contentSize.width * canvas.zoomScale - canvas.bounds.width + canvas.contentInset.right
+            )
+            let maxOffsetY = max(
+                minOffsetY,
+                canvas.contentSize.height * canvas.zoomScale - canvas.bounds.height + canvas.contentInset.bottom
+            )
             let offset = CGPoint(
-                x: min(max(0, parent.viewport.contentOffset.x), maxOffsetX),
-                y: min(max(0, parent.viewport.contentOffset.y), maxOffsetY)
+                x: min(max(minOffsetX, parent.viewport.contentOffset.x), maxOffsetX),
+                y: min(max(minOffsetY, parent.viewport.contentOffset.y), maxOffsetY)
             )
             canvas.setContentOffset(offset, animated: false)
             isApplyingExternalViewport = false
         }
 
+        private func applyCenterInset(on canvas: PKCanvasView) {
+            let scaledW = canvas.contentSize.width * canvas.zoomScale
+            let scaledH = canvas.contentSize.height * canvas.zoomScale
+            let insetX = max(0, (canvas.bounds.width - scaledW) / 2)
+            let insetY = max(0, (canvas.bounds.height - scaledH) / 2)
+            canvas.contentInset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
+        }
+
         private func publishViewport(from scrollView: UIScrollView) {
             guard !isApplyingExternalViewport else { return }
+            // fitAndCenter 등 아직 캔버스에 안 반영된 요청을 덮어쓰지 않는다.
+            guard parent.viewport.applyToken == lastAppliedViewportToken else { return }
+
+            if let canvas = scrollView as? PKCanvasView {
+                applyCenterInset(on: canvas)
+            }
+
             var next = parent.viewport
             next.zoomScale = scrollView.zoomScale
             next.contentOffset = scrollView.contentOffset
-            // applyToken은 유지해서 제스처 중 강제 재적용을 막는다.
+            next.centerInset = CGPoint(
+                x: scrollView.contentInset.left,
+                y: scrollView.contentInset.top
+            )
             guard parent.viewport.zoomScale != next.zoomScale
-                || parent.viewport.contentOffset != next.contentOffset else { return }
-            // SwiftUI 뷰 업데이트 중 @Published 변경 경고를 피한다.
+                || parent.viewport.contentOffset != next.contentOffset
+                || parent.viewport.centerInset != next.centerInset else { return }
+
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                guard self.parent.viewport.applyToken == self.lastAppliedViewportToken else { return }
                 if self.parent.viewport.zoomScale != next.zoomScale
-                    || self.parent.viewport.contentOffset != next.contentOffset {
+                    || self.parent.viewport.contentOffset != next.contentOffset
+                    || self.parent.viewport.centerInset != next.centerInset {
                     self.parent.viewport = next
                 }
             }
@@ -522,7 +552,10 @@ struct AnnotatedCanvas: View {
         content()
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .scaleEffect(viewport.zoomScale, anchor: .topLeading)
-            .offset(x: -viewport.contentOffset.x, y: -viewport.contentOffset.y)
+            .offset(
+                x: -viewport.contentOffset.x + viewport.centerInset.x,
+                y: -viewport.contentOffset.y + viewport.centerInset.y
+            )
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
             .clipped()
     }
