@@ -107,7 +107,7 @@ private struct ShareDrawingView: View {
                     canUndo: $model.canUndo,
                     canRedo: $model.canRedo,
                     viewport: $model.viewport,
-                    layoutAnchorSize: model.layoutAnchorSize,
+                    contentSize: model.contentSize,
                     tool: model.currentTool,
                     isDrawingEnabled: model.settings.isDrawingEnabled,
                     inputMode: model.settings.inputMode,

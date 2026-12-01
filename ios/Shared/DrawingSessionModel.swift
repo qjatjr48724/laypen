@@ -14,12 +14,11 @@ final class DrawingSessionModel: ObservableObject {
     @Published var shapes: [WhiteRectShape] = []
     @Published var selectedShapeID: UUID?
     @Published var isPlacingWhiteRect = false
+    /// C: 기기에 보이는 뷰 크기
     @Published var canvasSize: CGSize = .zero
-    /// 필기·상자 좌표가 작성된 기준 크기. 창 리사이즈 중에는 이 크기 기준으로 부드럽게 스케일한다.
-    @Published var layoutAnchorSize: CGSize = .zero
+    /// A: 배경·필기 레이어(B)의 콘텐츠 크기. 창 크기와 독립이다.
+    @Published var contentSize: CGSize = .zero
     @Published var viewport = CanvasViewport()
-    private var isScalingLayout = false
-    private var layoutBakeTask: Task<Void, Never>?
     @Published var isSavingPhoto = false
     @Published var isPreparingShare = false
     @Published var saveMessage: String?
@@ -46,7 +45,14 @@ final class DrawingSessionModel: ObservableObject {
         if consumePendingShareIfNeeded() {
             return true
         }
-        backgroundImage = sessionStore.loadBackground()
+        if let image = sessionStore.loadBackground() {
+            backgroundImage = image
+            applyContentSize(resolvedContentSize(for: image), resetViewport: false)
+        } else if let meta = sessionStore.loadMetadata(),
+                  let width = meta.contentWidth, let height = meta.contentHeight,
+                  width > 1, height > 1 {
+            contentSize = CGSize(width: width, height: height)
+        }
         return false
     }
 
@@ -63,7 +69,7 @@ final class DrawingSessionModel: ObservableObject {
     func setBackground(_ image: UIImage) {
         backgroundImage = image
         sessionStore.saveBackground(image)
-        viewport.reset()
+        applyContentSize(resolvedContentSize(for: image), resetViewport: true)
     }
 
     /// 첫 화면에서 빈 흰 캔버스를 연다.
@@ -73,6 +79,7 @@ final class DrawingSessionModel: ObservableObject {
         selectedShapeID = nil
         backgroundImage = nil
         sessionStore.clearBackground()
+        contentSize = .zero
         viewport.reset()
         isMenuOpen = false
         isPlacingWhiteRect = false
@@ -90,64 +97,34 @@ final class DrawingSessionModel: ObservableObject {
         persist()
     }
 
-    /// 창 크기 변경: 실시간으로는 부드럽게 스케일하고, 손을 떼면 좌표를 확정한다.
+    /// C(뷰 크기)만 갱신한다. A(콘텐츠)는 바꾸지 않아 필기가 화면에 고정되지 않는다.
     func noteCanvasSize(_ size: CGSize) {
-        guard !isScalingLayout else { return }
         canvasSize = size
+        guard size.width > 1, size.height > 1 else { return }
 
-        if layoutAnchorSize.width < 1 || layoutAnchorSize.height < 1 {
-            layoutAnchorSize = size
-            return
-        }
-
-        layoutBakeTask?.cancel()
-        layoutBakeTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            guard !Task.isCancelled else { return }
-            commitLayoutScaleIfNeeded()
+        if contentSize.width < 1 || contentSize.height < 1 {
+            if let image = backgroundImage {
+                applyContentSize(resolvedContentSize(for: image), resetViewport: false)
+            } else {
+                applyContentSize(size, resetViewport: false)
+            }
         }
     }
 
-    private func commitLayoutScaleIfNeeded() {
-        let size = canvasSize
-        let anchor = layoutAnchorSize
-        guard !isScalingLayout,
-              anchor.width > 1, anchor.height > 1,
-              size.width > 1, size.height > 1 else { return }
-
-        let scale = min(size.width / anchor.width, size.height / anchor.height)
-        guard abs(scale - 1) >= 0.012 else {
-            layoutAnchorSize = size
-            return
+    private func resolvedContentSize(for image: UIImage) -> CGSize {
+        let size = image.size
+        guard size.width > 1, size.height > 1 else {
+            return canvasSize.width > 1 ? canvasSize : CGSize(width: 1024, height: 768)
         }
-
-        isScalingLayout = true
-        defer { isScalingLayout = false }
-
-        // bake 직후 scaleEffect가 1로 보간되며 한 번 더 줄어들지 않게 애니메이션 차단
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            applyLayoutScale(scale)
-            layoutAnchorSize = size
-        }
+        return size
     }
 
-    private func applyLayoutScale(_ scale: CGFloat) {
-        drawing = drawing.transformed(using: CGAffineTransform(scaleX: scale, y: scale))
-        shapes = shapes.map { shape in
-            var next = shape
-            next.x *= scale
-            next.y *= scale
-            next.width *= scale
-            next.height *= scale
-            return next
+    private func applyContentSize(_ size: CGSize, resetViewport: Bool) {
+        guard size.width > 1, size.height > 1 else { return }
+        contentSize = size
+        if resetViewport {
+            viewport.reset()
         }
-        viewport.contentOffset = CGPoint(
-            x: viewport.contentOffset.x * scale,
-            y: viewport.contentOffset.y * scale
-        )
-        persist()
     }
 
     func persist() {
@@ -156,7 +133,12 @@ final class DrawingSessionModel: ObservableObject {
         shapeStore.save(shapes)
         toolSettingsStore.save(settings)
         sessionStore.saveMetadata(
-            SessionMetadata(updatedAt: Date(), hasBackgroundImage: backgroundImage != nil)
+            SessionMetadata(
+                updatedAt: Date(),
+                hasBackgroundImage: backgroundImage != nil,
+                contentWidth: contentSize.width > 1 ? contentSize.width : nil,
+                contentHeight: contentSize.height > 1 ? contentSize.height : nil
+            )
         )
     }
 
@@ -200,12 +182,13 @@ final class DrawingSessionModel: ObservableObject {
     }
 
     func composedAnnotationImage() -> UIImage? {
-        guard canvasSize.width > 1, canvasSize.height > 1 else { return nil }
+        let exportSize = contentSize.width > 1 ? contentSize : canvasSize
+        guard exportSize.width > 1, exportSize.height > 1 else { return nil }
         return AnnotationExporter.compose(
             background: backgroundImage,
             shapes: shapes,
             drawing: drawing,
-            canvasSize: canvasSize
+            canvasSize: exportSize
         )
     }
 

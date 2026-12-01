@@ -6,6 +6,8 @@ struct DrawingCanvasView: UIViewRepresentable {
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
     @Binding var viewport: CanvasViewport
+    /// A: 필기·배경 콘텐츠 크기. C(bounds)와 다를 수 있다.
+    var contentSize: CGSize
     var tool: PKTool
     var isDrawingEnabled: Bool
     var inputMode: DrawingInputMode = .pen
@@ -24,8 +26,8 @@ struct DrawingCanvasView: UIViewRepresentable {
         canvas.maximumZoomScale = CanvasViewport.maxZoom
         canvas.bouncesZoom = true
         canvas.bounces = true
-        canvas.alwaysBounceVertical = false
-        canvas.alwaysBounceHorizontal = false
+        canvas.alwaysBounceVertical = true
+        canvas.alwaysBounceHorizontal = true
         canvas.isScrollEnabled = true
         canvas.isMultipleTouchEnabled = true
         canvas.drawingGestureRecognizer.isEnabled = isDrawingEnabled
@@ -34,6 +36,7 @@ struct DrawingCanvasView: UIViewRepresentable {
         context.coordinator.configureGestures(on: canvas)
         context.coordinator.observeUndoManager(canvas.undoManager)
         context.coordinator.publishUndoState()
+        context.coordinator.applyContentSize(contentSize, on: canvas)
 
         NotificationCenter.default.addObserver(
             context.coordinator,
@@ -61,15 +64,7 @@ struct DrawingCanvasView: UIViewRepresentable {
         canvas.minimumZoomScale = CanvasViewport.minZoom
         canvas.maximumZoomScale = CanvasViewport.maxZoom
         context.coordinator.ensureScrollTouchCount(on: canvas)
-
-        // contentSize를 매 프레임 강제로 넣으면 줌 후 팬이 막힌다. 1x일 때만 맞춘다.
-        if canvas.bounds.width > 1, canvas.bounds.height > 1, abs(canvas.zoomScale - 1) < 0.01 {
-            let size = canvas.bounds.size
-            if abs(canvas.contentSize.width - size.width) > 1
-                || abs(canvas.contentSize.height - size.height) > 1 {
-                canvas.contentSize = size
-            }
-        }
+        context.coordinator.applyContentSize(contentSize, on: canvas)
 
         context.coordinator.parent = self
         context.coordinator.canvas = canvas
@@ -293,6 +288,17 @@ struct DrawingCanvasView: UIViewRepresentable {
 
         // MARK: - Viewport
 
+        /// A(콘텐츠 크기)를 PKCanvasView에 반영. C(bounds)와 다를 수 있다.
+        func applyContentSize(_ size: CGSize, on canvas: PKCanvasView) {
+            guard size.width > 1, size.height > 1 else { return }
+            if abs(canvas.contentSize.width - size.width) > 1
+                || abs(canvas.contentSize.height - size.height) > 1 {
+                isApplyingExternalViewport = true
+                canvas.contentSize = size
+                isApplyingExternalViewport = false
+            }
+        }
+
         /// 외부에서 1x로 리셋된 경우에만 캔버스에 적용 (핀치/팬은 캔버스→바인딩 단방향)
         func applyIdentityViewportIfNeeded(on canvas: PKCanvasView) {
             let wantsIdentity = parent.viewport.zoomScale <= CanvasViewport.minZoom + 0.01
@@ -306,9 +312,7 @@ struct DrawingCanvasView: UIViewRepresentable {
             isApplyingExternalViewport = true
             canvas.setZoomScale(1, animated: false)
             canvas.contentOffset = .zero
-            if canvas.bounds.width > 1 {
-                canvas.contentSize = canvas.bounds.size
-            }
+            applyContentSize(parent.contentSize, on: canvas)
             isApplyingExternalViewport = false
         }
 
@@ -418,7 +422,8 @@ struct AnnotatedCanvas: View {
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
     @Binding var viewport: CanvasViewport
-    var layoutAnchorSize: CGSize
+    /// A: 배경·필기 콘텐츠 크기
+    var contentSize: CGSize
     var tool: PKTool
     var isDrawingEnabled: Bool
     var inputMode: DrawingInputMode = .pen
@@ -430,18 +435,13 @@ struct AnnotatedCanvas: View {
 
     var body: some View {
         GeometryReader { geo in
+            // C: 실제로 보이는 영역
             let viewSize = geo.size
-            let anchor = layoutAnchorSize.width > 1 ? layoutAnchorSize : viewSize
-            let scale: CGFloat = {
-                guard layoutAnchorSize.width > 1, layoutAnchorSize.height > 1,
-                      viewSize.width > 1, viewSize.height > 1 else { return 1 }
-                return min(viewSize.width / layoutAnchorSize.width, viewSize.height / layoutAnchorSize.height)
-            }()
-            // 리사이즈 프리뷰 중에는 좌표가 아직 bake 전이므로 입력은 잠시 막는다.
-            let isLiveResizing = abs(scale - 1) >= 0.012
+            let world = contentSize.width > 1 ? contentSize : viewSize
 
-            ZStack {
-                transformedContent(size: anchor) {
+            ZStack(alignment: .topLeading) {
+                // 배경은 A 좌표. C를 스크롤하면 viewport로 필기·상자와 같이 움직인다.
+                transformedContent(size: world, viewSize: viewSize) {
                     if let backgroundImage {
                         Image(uiImage: backgroundImage)
                             .resizable()
@@ -450,41 +450,39 @@ struct AnnotatedCanvas: View {
                         Color.white
                     }
                 }
+                .allowsHitTesting(false)
 
-                transformedContent(size: anchor) {
+                transformedContent(size: world, viewSize: viewSize) {
                     WhiteboardLayer(
                         shapes: $shapes,
                         selectedID: $selectedShapeID,
-                        isDrawingEnabled: isDrawingEnabled && !isLiveResizing,
-                        isPlacing: isPlacingWhiteRect && !isLiveResizing,
+                        isDrawingEnabled: isDrawingEnabled,
+                        isPlacing: isPlacingWhiteRect,
                         onPlacementFinished: onWhiteRectPlacementFinished,
                         onShapesChanged: onShapesChanged
                     )
                 }
+                .allowsHitTesting(isPlacingWhiteRect || !isDrawingEnabled)
                 .zIndex(isPlacingWhiteRect ? 3 : (isDrawingEnabled ? 0 : 2))
 
+                // PKCanvasView bounds = C, contentSize = A
                 DrawingCanvasView(
                     drawing: $drawing,
                     canUndo: $canUndo,
                     canRedo: $canRedo,
                     viewport: $viewport,
+                    contentSize: world,
                     tool: tool,
-                    isDrawingEnabled: isDrawingEnabled && !isPlacingWhiteRect && !isLiveResizing,
+                    isDrawingEnabled: isDrawingEnabled && !isPlacingWhiteRect,
                     inputMode: inputMode
                 )
-                .frame(width: anchor.width, height: anchor.height)
-                .allowsHitTesting(!isPlacingWhiteRect && !isLiveResizing)
+                .frame(width: viewSize.width, height: viewSize.height)
+                .allowsHitTesting(!isPlacingWhiteRect)
                 .zIndex(1)
             }
-            .frame(width: anchor.width, height: anchor.height, alignment: .topLeading)
-            .scaleEffect(scale, anchor: .topLeading)
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
             .clipped()
-            // Split View 드래그 중에도 비율이 부드럽게 따라가도록
-            .animation(
-                .interactiveSpring(response: 0.32, dampingFraction: 0.92, blendDuration: 0.1),
-                value: scale
-            )
+            .background(Color(uiColor: .secondarySystemBackground))
             .onAppear { onCanvasSizeChange?(viewSize) }
             .onChange(of: viewSize) { _, newSize in
                 onCanvasSizeChange?(newSize)
@@ -494,13 +492,14 @@ struct AnnotatedCanvas: View {
 
     private func transformedContent<Content: View>(
         size: CGSize,
+        viewSize: CGSize,
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
-            .frame(width: size.width, height: size.height)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .scaleEffect(viewport.zoomScale, anchor: .topLeading)
             .offset(x: -viewport.contentOffset.x, y: -viewport.contentOffset.y)
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
             .clipped()
     }
 }

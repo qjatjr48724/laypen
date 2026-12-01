@@ -4,6 +4,9 @@ import UIKit
 struct SessionMetadata: Codable, Equatable {
     var updatedAt: Date
     var hasBackgroundImage: Bool
+    /// A(콘텐츠) 크기. 없으면 이미지·뷰 크기로 복원한다.
+    var contentWidth: CGFloat? = nil
+    var contentHeight: CGFloat? = nil
 }
 
 /// 현재 작업 세션 메타데이터 + 배경 이미지 로컬 보관.

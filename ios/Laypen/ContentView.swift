@@ -84,7 +84,7 @@ struct ContentView: View {
                 canUndo: $session.canUndo,
                 canRedo: $session.canRedo,
                 viewport: $session.viewport,
-                layoutAnchorSize: session.layoutAnchorSize,
+                contentSize: session.contentSize,
                 tool: session.currentTool,
                 isDrawingEnabled: session.settings.isDrawingEnabled,
                 inputMode: session.settings.inputMode,

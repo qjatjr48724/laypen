@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 
+/// C(뷰포트): A(콘텐츠)·B(필기) 위에서 보이는 창의 줌·오프셋.
 struct CanvasViewport: Equatable {
     var zoomScale: CGFloat = 1
     var contentOffset: CGPoint = .zero

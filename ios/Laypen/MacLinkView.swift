@@ -314,6 +314,10 @@ final class MacLinkCanvasView: UIView {
     private var selectionTouch: ObjectIdentifier?
     private var marqueeRect: CGRect?
     private var moveDelta = CGSize.zero
+    /// C 뷰포트: A(맥 화면) 위를 확대·이동. 필기(B)도 같은 rect로 따라간다.
+    private var viewZoom: CGFloat = 1
+    private var viewPan = CGPoint.zero
+    private var pinchStartZoom: CGFloat = 1
 
     private enum InkGesture {
         case marquee(start: CGPoint)
@@ -342,6 +346,10 @@ final class MacLinkCanvasView: UIView {
         hover.delaysTouchesBegan = false
         hover.delaysTouchesEnded = false
         addGestureRecognizer(hover)
+
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleViewportPinch(_:)))
+        pinch.cancelsTouchesInView = false
+        addGestureRecognizer(pinch)
     }
 
     @available(*, unavailable)
@@ -561,13 +569,23 @@ final class MacLinkCanvasView: UIView {
                 y: points.map(\.y).reduce(0, +) / CGFloat(points.count)
             )
             if let previous = scrollCentroid {
-                sendPointer(
-                    phase: PointerEvent.scroll,
-                    fit: fit,
-                    point: centroid,
-                    dx: (centroid.x - previous.x) / fit.width,
-                    dy: (centroid.y - previous.y) / fit.height
-                )
+                let dx = centroid.x - previous.x
+                let dy = centroid.y - previous.y
+                // 확대된 상태에서는 두 손가락으로 C(뷰포트)를 옮겨 A·B가 같이 보이게 한다.
+                if viewZoom > 1.02 {
+                    viewPan.x += dx
+                    viewPan.y += dy
+                    clampViewportPan(for: model)
+                    cachedInk = nil
+                } else {
+                    sendPointer(
+                        phase: PointerEvent.scroll,
+                        fit: fit,
+                        point: centroid,
+                        dx: dx / fit.width,
+                        dy: dy / fit.height
+                    )
+                }
             }
             scrollCentroid = centroid
             controlCursor = centroid
@@ -1131,7 +1149,58 @@ final class MacLinkCanvasView: UIView {
 
     private func drawingRect(for model: MacLinkModel) -> CGRect {
         guard let image = model.image else { return bounds }
-        return Self.aspectFit(image.size, in: bounds)
+        let base = Self.aspectFit(image.size, in: bounds)
+        let zoom = max(1, viewZoom)
+        if zoom <= 1.001 {
+            return base
+        }
+        let size = CGSize(width: base.width * zoom, height: base.height * zoom)
+        return CGRect(
+            x: base.midX - size.width / 2 + viewPan.x,
+            y: base.midY - size.height / 2 + viewPan.y,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    @objc private func handleViewportPinch(_ gesture: UIPinchGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            pinchStartZoom = viewZoom
+        case .changed, .ended:
+            viewZoom = min(5, max(1, pinchStartZoom * gesture.scale))
+            if viewZoom <= 1.001 {
+                viewZoom = 1
+                viewPan = .zero
+            } else if let model {
+                clampViewportPan(for: model)
+            }
+            cachedInk = nil
+            setNeedsDisplay()
+        default:
+            break
+        }
+    }
+
+    private func clampViewportPan(for model: MacLinkModel) {
+        guard let image = model.image else {
+            viewPan = .zero
+            return
+        }
+        let base = Self.aspectFit(image.size, in: bounds)
+        let zoom = max(1, viewZoom)
+        guard zoom > 1.001 else {
+            viewPan = .zero
+            return
+        }
+        let size = CGSize(width: base.width * zoom, height: base.height * zoom)
+        let maxPanX = max(0, (size.width - bounds.width) / 2 + abs(base.midX - bounds.midX))
+        let maxPanY = max(0, (size.height - bounds.height) / 2 + abs(base.midY - bounds.midY))
+        // 줌 아웃 축 기준으로 콘텐츠가 화면 밖으로 과도하게 나가지 않게 제한
+        let limitX = max(maxPanX, (size.width - base.width) / 2)
+        let limitY = max(maxPanY, (size.height - base.height) / 2)
+        viewPan.x = min(limitX, max(-limitX, viewPan.x))
+        viewPan.y = min(limitY, max(-limitY, viewPan.y))
     }
 
     private func styledSample(at point: CGPoint, fit: CGRect, phase: StrokePhase) -> StrokeSample {
