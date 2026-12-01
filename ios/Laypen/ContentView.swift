@@ -11,7 +11,8 @@ struct ContentView: View {
     @StateObject private var session = DrawingSessionModel()
     @AppStorage(AppColorThemeStore.key) private var colorThemeRaw = AppColorTheme.system.rawValue
     @State private var photoItem: PhotosPickerItem?
-    @State private var showPDFImporter = false
+    @State private var showFileImporter = false
+    @State private var fileImporterToken = UUID()
     @State private var destination: Destination = .home
     @State private var showMacLink = false
     @State private var macPreferredName: String?
@@ -41,6 +42,10 @@ struct ContentView: View {
                     },
                     onBlankCanvas: {
                         session.startBlankCanvas()
+                        destination = .canvas
+                    },
+                    onImportPhoto: { image in
+                        session.startWithPhoto(image)
                         destination = .canvas
                     },
                     onImportFile: { url in
@@ -166,13 +171,23 @@ struct ContentView: View {
                     onExportShare: {
                         Task { await session.prepareShare() }
                     },
-                    onPickPDF: { showPDFImporter = true },
+                    onPickPDF: { presentFileImporter() },
                     onConnectMac: {
                         openMacLink(preferredName: nil, autoConnect: false)
                     },
                     availableHeight: maxHeight
                 )
             }
+        }
+        .background {
+            FileImporterAnchor(
+                isPresented: $showFileImporter,
+                token: fileImporterToken,
+                allowedContentTypes: [.pdf, .image],
+                onPick: { url in
+                    _ = session.startWithFileURL(url)
+                }
+            )
         }
         .onChange(of: session.drawing) { _, _ in
             session.persist()
@@ -188,14 +203,6 @@ struct ContentView: View {
                 session.startWithPhoto(image)
                 photoItem = nil
             }
-        }
-        .fileImporter(
-            isPresented: $showPDFImporter,
-            allowedContentTypes: [.pdf, .image],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            _ = session.startWithFileURL(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             session.persist()
@@ -276,6 +283,10 @@ struct ContentView: View {
         macPreferredName = preferredName
         macAutoConnect = autoConnect
         showMacLink = true
+    }
+
+    private func presentFileImporter() {
+        FileImporterAnchor.present(isPresented: $showFileImporter, token: $fileImporterToken)
     }
 
     private func refreshSavedPeers() {

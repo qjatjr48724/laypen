@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import UniformTypeIdentifiers
 
 /// 앱을 켰을 때 가운데에 선택지만 두는 첫 화면.
@@ -9,12 +10,16 @@ struct HomeView: View {
     var onConnectSaved: (LinkTrustStore.SavedPeer) -> Void
     var onConnectOtherMac: () -> Void
     var onBlankCanvas: () -> Void
+    var onImportPhoto: (UIImage) -> Void
     var onImportFile: (URL) -> Void
     var onOpenDocument: (LibraryDocument) -> Void
     var onDeleteDocument: (LibraryDocument) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @State private var photoItem: PhotosPickerItem?
     @State private var showFileImporter = false
+    /// fileImporter를 닫았다가 다시 열 때 시트 재부착용.
+    @State private var fileImporterToken = UUID()
 
     var body: some View {
         ZStack {
@@ -70,12 +75,22 @@ struct HomeView: View {
                             action: onBlankCanvas
                         )
 
+                        PhotosPicker(selection: $photoItem, matching: .images) {
+                            homeLabel(
+                                title: "사진 불러오기",
+                                subtitle: "사진 앱에서 골라 필기합니다",
+                                systemImage: "photo",
+                                style: .regular
+                            )
+                        }
+                        .buttonStyle(.plain)
+
                         homeButton(
                             title: "파일 불러오기",
-                            subtitle: "사진 또는 PDF를 열어 필기합니다",
+                            subtitle: "파일 앱에서 PDF·이미지를 엽니다",
                             systemImage: "folder",
                             style: .regular,
-                            action: { showFileImporter = true }
+                            action: presentFileImporter
                         )
                     }
                     .frame(maxWidth: 380)
@@ -110,14 +125,27 @@ struct HomeView: View {
             .padding(.top, 12)
             .padding(.trailing, 16)
         }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.pdf, .image],
-            allowsMultipleSelection: false
-        ) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            onImportFile(url)
+        .background {
+            FileImporterAnchor(
+                isPresented: $showFileImporter,
+                token: fileImporterToken,
+                allowedContentTypes: [.pdf, .image],
+                onPick: onImportFile
+            )
         }
+        .onChange(of: photoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                defer { photoItem = nil }
+                guard let data = try? await newItem.loadTransferable(type: Data.self),
+                      let image = UIImage(data: data) else { return }
+                onImportPhoto(image)
+            }
+        }
+    }
+
+    private func presentFileImporter() {
+        FileImporterAnchor.present(isPresented: $showFileImporter, token: $fileImporterToken)
     }
 
     private func recentRow(_ document: LibraryDocument) -> some View {
