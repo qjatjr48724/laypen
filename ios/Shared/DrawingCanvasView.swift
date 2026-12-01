@@ -300,7 +300,7 @@ struct DrawingCanvasView: UIViewRepresentable {
             }
         }
 
-        /// fit/center처럼 앱이 요청한 뷰포트만 캔버스에 반영 (핀치/팬은 캔버스→바인딩 단방향)
+        /// 앱이 요청한 뷰포트만 캔버스에 반영 (핀치/팬은 캔버스→바인딩 단방향)
         func applyProgrammaticViewportIfNeeded(on canvas: PKCanvasView) {
             let token = parent.viewport.applyToken
             guard token != lastAppliedViewportToken else { return }
@@ -314,6 +314,23 @@ struct DrawingCanvasView: UIViewRepresentable {
             )
             canvas.setZoomScale(zoom, animated: false)
             applyCenterInset(on: canvas)
+            let clamped = clampContentOffset(parent.viewport.contentOffset, on: canvas)
+            canvas.setContentOffset(clamped, animated: false)
+            isApplyingExternalViewport = false
+        }
+
+        private func applyCenterInset(on canvas: PKCanvasView) {
+            let scaledW = canvas.contentSize.width * canvas.zoomScale
+            let scaledH = canvas.contentSize.height * canvas.zoomScale
+            let insetX = max(0, (canvas.bounds.width - scaledW) / 2)
+            let insetY = max(0, (canvas.bounds.height - scaledH) / 2)
+            let inset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
+            if canvas.contentInset != inset {
+                canvas.contentInset = inset
+            }
+        }
+
+        private func clampContentOffset(_ offset: CGPoint, on canvas: PKCanvasView) -> CGPoint {
             let minOffsetX = -canvas.contentInset.left
             let minOffsetY = -canvas.contentInset.top
             let maxOffsetX = max(
@@ -324,54 +341,40 @@ struct DrawingCanvasView: UIViewRepresentable {
                 minOffsetY,
                 canvas.contentSize.height * canvas.zoomScale - canvas.bounds.height + canvas.contentInset.bottom
             )
-            let offset = CGPoint(
-                x: min(max(minOffsetX, parent.viewport.contentOffset.x), maxOffsetX),
-                y: min(max(minOffsetY, parent.viewport.contentOffset.y), maxOffsetY)
+            return CGPoint(
+                x: min(max(minOffsetX, offset.x), maxOffsetX),
+                y: min(max(minOffsetY, offset.y), maxOffsetY)
             )
-            canvas.setContentOffset(offset, animated: false)
-            isApplyingExternalViewport = false
-        }
-
-        private func applyCenterInset(on canvas: PKCanvasView) {
-            let scaledW = canvas.contentSize.width * canvas.zoomScale
-            let scaledH = canvas.contentSize.height * canvas.zoomScale
-            let insetX = max(0, (canvas.bounds.width - scaledW) / 2)
-            let insetY = max(0, (canvas.bounds.height - scaledH) / 2)
-            canvas.contentInset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
         }
 
         private func publishViewport(from scrollView: UIScrollView) {
             guard !isApplyingExternalViewport else { return }
-            // fitAndCenter 등 아직 캔버스에 안 반영된 요청을 덮어쓰지 않는다.
+            // 아직 캔버스에 안 반영된 프로그램 요청을 덮어쓰지 않는다.
             guard parent.viewport.applyToken == lastAppliedViewportToken else { return }
-
-            if let canvas = scrollView as? PKCanvasView {
-                applyCenterInset(on: canvas)
-            }
 
             var next = parent.viewport
             next.zoomScale = scrollView.zoomScale
             next.contentOffset = scrollView.contentOffset
-            next.centerInset = CGPoint(
-                x: scrollView.contentInset.left,
-                y: scrollView.contentInset.top
-            )
             guard parent.viewport.zoomScale != next.zoomScale
-                || parent.viewport.contentOffset != next.contentOffset
-                || parent.viewport.centerInset != next.centerInset else { return }
+                || parent.viewport.contentOffset != next.contentOffset else { return }
 
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 guard self.parent.viewport.applyToken == self.lastAppliedViewportToken else { return }
                 if self.parent.viewport.zoomScale != next.zoomScale
-                    || self.parent.viewport.contentOffset != next.contentOffset
-                    || self.parent.viewport.centerInset != next.centerInset {
+                    || self.parent.viewport.contentOffset != next.contentOffset {
                     self.parent.viewport = next
                 }
             }
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            // 줌 중에만 inset을 갱신한다. 스크롤마다 바꾸면 첫 터치에 화면이 옆으로 뛴다.
+            if let canvas = scrollView as? PKCanvasView {
+                isApplyingExternalViewport = true
+                applyCenterInset(on: canvas)
+                isApplyingExternalViewport = false
+            }
             publishViewport(from: scrollView)
         }
 
@@ -552,10 +555,8 @@ struct AnnotatedCanvas: View {
         content()
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .scaleEffect(viewport.zoomScale, anchor: .topLeading)
-            .offset(
-                x: -viewport.contentOffset.x + viewport.centerInset.x,
-                y: -viewport.contentOffset.y + viewport.centerInset.y
-            )
+            // UIScrollView와 동일: contentInset 보정은 contentOffset(음수)에 이미 들어 있다.
+            .offset(x: -viewport.contentOffset.x, y: -viewport.contentOffset.y)
             .frame(width: viewSize.width, height: viewSize.height, alignment: .topLeading)
             .clipped()
     }

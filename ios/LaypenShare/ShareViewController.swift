@@ -315,14 +315,7 @@ private struct ShareDrawingView: View {
     }
 
     private var sharePDFPageLabel: String {
-        if model.pdfNavigationMode == .continuous {
-            return "\(model.pdfPageCount)쪽"
-        }
-        if model.pdfSpreadMode == .twoPage,
-           model.pdfPageIndex + 1 < model.pdfPageCount {
-            return "\(model.pdfPageIndex + 1)-\(model.pdfPageIndex + 2) / \(model.pdfPageCount)"
-        }
-        return "\(model.pdfPageIndex + 1) / \(model.pdfPageCount)"
+        "\(model.pdfPageIndex + 1) / \(model.pdfPageCount)"
     }
 
     private var shareCanGoNext: Bool {

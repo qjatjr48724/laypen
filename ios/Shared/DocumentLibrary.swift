@@ -17,6 +17,7 @@ struct LibraryDocument: Identifiable, Codable, Equatable {
     var contentHeight: CGFloat?
     var pdfNavigationMode: PDFNavigationMode = .paginated
     var pdfSpreadMode: PDFSpreadMode = .single
+    var displayScalePercent: Int = CanvasViewport.defaultScalePercent
 
     var subtitle: String {
         switch kind {

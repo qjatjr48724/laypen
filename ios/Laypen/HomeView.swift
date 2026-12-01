@@ -149,37 +149,49 @@ struct HomeView: View {
     }
 
     private func recentRow(_ document: LibraryDocument) -> some View {
-        Button {
-            onOpenDocument(document)
-        } label: {
-            HStack(spacing: 12) {
-                recentThumbnail(document)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(document.title)
-                        .font(.system(.body, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text("\(document.subtitle) · \(relativeDate(document.updatedAt))")
-                        .font(.system(.caption, design: .rounded))
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Button {
+                onOpenDocument(document)
+            } label: {
+                HStack(spacing: 12) {
+                    recentThumbnail(document)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(document.title)
+                            .font(.system(.body, design: .rounded).weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text("\(document.subtitle) · \(relativeDate(document.updatedAt))")
+                            .font(.system(.caption, design: .rounded))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary.opacity(0.55))
+                .padding(.leading, 14)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
-            )
+            .buttonStyle(.plain)
+
+            Button(role: .destructive) {
+                onDeleteDocument(document)
+            } label: {
+                Image(systemName: "trash")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.red.opacity(0.85))
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("삭제")
+            .padding(.trailing, 6)
         }
-        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06), lineWidth: 1)
+        )
         .contextMenu {
             Button(role: .destructive) {
                 onDeleteDocument(document)

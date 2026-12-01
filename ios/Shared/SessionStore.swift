@@ -11,6 +11,7 @@ struct SessionMetadata: Codable, Equatable {
     var pdfPageIndex: Int = 0
     var pdfNavigationMode: PDFNavigationMode = .paginated
     var pdfSpreadMode: PDFSpreadMode = .single
+    var displayScalePercent: Int = CanvasViewport.defaultScalePercent
 }
 
 /// 현재 작업 세션 메타데이터 + 배경 이미지·PDF 로컬 보관.

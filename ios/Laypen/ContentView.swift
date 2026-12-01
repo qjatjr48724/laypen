@@ -189,6 +189,9 @@ struct ContentView: View {
                 }
             )
         }
+        .onChange(of: session.viewport) { _, _ in
+            session.updatePDFPageIndexFromViewport()
+        }
         .onChange(of: session.drawing) { _, _ in
             session.persist()
         }
@@ -251,88 +254,101 @@ struct ContentView: View {
     }
 
     private var pdfPageChrome: some View {
-        HStack(spacing: 10) {
-            if session.pdfNavigationMode == .paginated {
-                Button {
-                    session.goToPreviousPDFPage()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .disabled(session.pdfPageIndex <= 0)
-            }
-
-            Text(pdfPageLabel)
-                .font(.subheadline.monospacedDigit().weight(.semibold))
-                .frame(minWidth: 64)
-
-            if session.pdfNavigationMode == .paginated {
-                Button {
-                    session.goToNextPDFPage()
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .disabled(!canGoNextPDFPage)
-            }
-
-            Divider()
-                .frame(height: 18)
-
-            Menu {
-                ForEach(PDFNavigationMode.allCases) { mode in
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                if session.pdfNavigationMode == .paginated {
                     Button {
-                        session.setPDFNavigationMode(mode)
+                        session.goToPreviousPDFPage()
                     } label: {
-                        Label(mode.title, systemImage: mode.systemImage)
-                        if session.pdfNavigationMode == mode {
-                            Image(systemName: "checkmark")
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .disabled(session.pdfPageIndex <= 0)
+                }
+
+                Text(pdfPageLabel)
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .frame(minWidth: 72)
+
+                if session.pdfNavigationMode == .paginated {
+                    Button {
+                        session.goToNextPDFPage()
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 32, height: 32)
+                    }
+                    .disabled(!canGoNextPDFPage)
+                }
+
+                Divider()
+                    .frame(height: 18)
+
+                Menu {
+                    ForEach(PDFNavigationMode.allCases) { mode in
+                        Button {
+                            session.setPDFNavigationMode(mode)
+                        } label: {
+                            Label(mode.title, systemImage: mode.systemImage)
+                            if session.pdfNavigationMode == mode {
+                                Image(systemName: "checkmark")
+                            }
                         }
                     }
+                } label: {
+                    Label(session.pdfNavigationMode.title, systemImage: session.pdfNavigationMode.systemImage)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 32, height: 32)
                 }
-            } label: {
-                Label(session.pdfNavigationMode.title, systemImage: session.pdfNavigationMode.systemImage)
-                    .labelStyle(.iconOnly)
-                    .frame(width: 32, height: 32)
-            }
-            .accessibilityLabel("페이지 넘김 방식")
-            .accessibilityValue(session.pdfNavigationMode.title)
+                .accessibilityLabel("페이지 넘김 방식")
+                .accessibilityValue(session.pdfNavigationMode.title)
 
-            Menu {
-                ForEach(PDFSpreadMode.allCases) { mode in
-                    Button {
-                        session.setPDFSpreadMode(mode)
-                    } label: {
-                        Label(mode.title, systemImage: mode.systemImage)
-                        if session.pdfSpreadMode == mode {
-                            Image(systemName: "checkmark")
+                Menu {
+                    ForEach(PDFSpreadMode.allCases) { mode in
+                        Button {
+                            session.setPDFSpreadMode(mode)
+                        } label: {
+                            Label(mode.title, systemImage: mode.systemImage)
+                            if session.pdfSpreadMode == mode {
+                                Image(systemName: "checkmark")
+                            }
                         }
                     }
+                } label: {
+                    Label(session.pdfSpreadMode.title, systemImage: session.pdfSpreadMode.systemImage)
+                        .labelStyle(.iconOnly)
+                        .frame(width: 32, height: 32)
                 }
-            } label: {
-                Label(session.pdfSpreadMode.title, systemImage: session.pdfSpreadMode.systemImage)
-                    .labelStyle(.iconOnly)
-                    .frame(width: 32, height: 32)
+                .accessibilityLabel("보기 방향")
+                .accessibilityValue(session.pdfSpreadMode.title)
             }
-            .accessibilityLabel("보기 방향")
-            .accessibilityValue(session.pdfSpreadMode.title)
+
+            HStack(spacing: 10) {
+                Image(systemName: "text.magnifyingglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Slider(
+                    value: Binding(
+                        get: { Double(session.displayScalePercent) },
+                        set: { session.setDisplayScalePercent(Int($0.rounded())) }
+                    ),
+                    in: 1...100,
+                    step: 1
+                )
+                .frame(width: 160)
+                Text("\(session.displayScalePercent)%")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .frame(width: 40, alignment: .trailing)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThickMaterial, in: Capsule())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var pdfPageLabel: String {
-        if session.pdfNavigationMode == .continuous {
-            return "\(session.pdfPageCount)쪽"
-        }
-        if session.pdfSpreadMode == .twoPage,
-           session.pdfPageIndex + 1 < session.pdfPageCount {
-            return "\(session.pdfPageIndex + 1)-\(session.pdfPageIndex + 2) / \(session.pdfPageCount)"
-        }
-        return "\(session.pdfPageIndex + 1) / \(session.pdfPageCount)"
+        "\(session.pdfPageIndex + 1) / \(session.pdfPageCount)"
     }
 
     private var canGoNextPDFPage: Bool {

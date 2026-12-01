@@ -30,6 +30,8 @@ final class DrawingSessionModel: ObservableObject {
     @Published var pdfPageCount = 0
     @Published var pdfNavigationMode: PDFNavigationMode = .paginated
     @Published var pdfSpreadMode: PDFSpreadMode = .single
+    /// PDF·파일 화면 비율(1…100). 100 = 콘텐츠 1x. 기본 75.
+    @Published var displayScalePercent: Int = CanvasViewport.defaultScalePercent
     @Published var libraryDocuments: [LibraryDocument] = []
     @Published private(set) var currentDocumentID: UUID?
 
@@ -82,6 +84,7 @@ final class DrawingSessionModel: ObservableObject {
             let meta = sessionStore.loadMetadata()
             pdfNavigationMode = meta?.pdfNavigationMode ?? .paginated
             pdfSpreadMode = meta?.pdfSpreadMode ?? .single
+            displayScalePercent = clampedScalePercent(meta?.displayScalePercent ?? CanvasViewport.defaultScalePercent)
             let page = min(max(meta?.pdfPageIndex ?? 0, 0), document.pageCount - 1)
             rebuildPDFDisplay(focusPage: page, resetViewport: false, saveCurrent: false)
             return false
@@ -158,6 +161,7 @@ final class DrawingSessionModel: ObservableObject {
         shapes = []
         selectedShapeID = nil
         backgroundImage = image
+        displayScalePercent = CanvasViewport.defaultScalePercent
         sessionStore.clearPDFData()
         sessionStore.saveBackground(image)
         applyContentSize(resolvedContentSize(for: image), resetViewport: true)
@@ -187,6 +191,7 @@ final class DrawingSessionModel: ObservableObject {
         pdfAnnotationStore.clear()
         pdfNavigationMode = .paginated
         pdfSpreadMode = .single
+        displayScalePercent = CanvasViewport.defaultScalePercent
         rebuildPDFDisplay(focusPage: 0, resetViewport: true, saveCurrent: false)
         isMenuOpen = false
         isPlacingWhiteRect = false
@@ -263,6 +268,7 @@ final class DrawingSessionModel: ObservableObject {
             pageAnnotations = loadPageAnnotations(from: folder)
             pdfNavigationMode = document.pdfNavigationMode
             pdfSpreadMode = document.pdfSpreadMode
+            displayScalePercent = clampedScalePercent(document.displayScalePercent)
             sessionStore.savePDFData(data)
             let page = min(max(document.pdfPageIndex, 0), pdf.pageCount - 1)
             rebuildPDFDisplay(focusPage: page, resetViewport: true, saveCurrent: false)
@@ -345,6 +351,36 @@ final class DrawingSessionModel: ObservableObject {
         }
     }
 
+    func setDisplayScalePercent(_ percent: Int) {
+        let next = clampedScalePercent(percent)
+        guard next != displayScalePercent else {
+            applyDisplayScale()
+            return
+        }
+        displayScalePercent = next
+        applyDisplayScale()
+        persistSettings()
+        persist()
+    }
+
+    /// 연속 스크롤 중 뷰포트 위치로 현재 쪽을 갱신한다.
+    func updatePDFPageIndexFromViewport() {
+        guard hasPDFDocument, pdfNavigationMode == .continuous, !visiblePageFrames.isEmpty else { return }
+        let focusY = (viewport.contentOffset.y + canvasSize.height * 0.35) / max(viewport.zoomScale, 0.01)
+        var best = visiblePageFrames[0]
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for frame in visiblePageFrames {
+            let distance = abs(frame.rect.midY - focusY)
+            if distance < bestDistance {
+                bestDistance = distance
+                best = frame
+            }
+        }
+        if pdfPageIndex != best.pageIndex {
+            pdfPageIndex = best.pageIndex
+        }
+    }
+
     /// C(뷰 크기)만 갱신한다. A(콘텐츠)는 바꾸지 않아 필기가 화면에 고정되지 않는다.
     func noteCanvasSize(_ size: CGSize) {
         let sizeChanged = abs(canvasSize.width - size.width) > 0.5
@@ -364,13 +400,10 @@ final class DrawingSessionModel: ObservableObject {
 
         guard shouldFitViewportOnNextLayout, contentSize.width > 1, contentSize.height > 1 else { return }
         shouldFitViewportOnNextLayout = false
-        let content = contentSize
-        // onAppear/onChange 중 @Published 변경 경고를 피한다.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            // 한 프레임 더 기다려 bounds가 잡힌 뒤 가운데 정렬한다.
             DispatchQueue.main.async {
-                self.viewport.fitAndCenter(content: content, in: self.canvasSize.width > 1 ? self.canvasSize : size)
+                self.applyDisplayScale()
             }
         }
     }
@@ -492,14 +525,26 @@ final class DrawingSessionModel: ObservableObject {
         guard size.width > 1, size.height > 1 else { return }
         contentSize = size
         guard resetViewport else { return }
-        // 레이아웃이 안정된 뒤 한 번 더 맞춰, 홈→캔버스 전환 직후 잘못된 크기로
-        // 맞춰지는 경우를 줄인다.
         shouldFitViewportOnNextLayout = true
         if canvasSize.width > 1, canvasSize.height > 1 {
-            viewport.fitAndCenter(content: size, in: canvasSize)
+            applyDisplayScale()
         } else {
             viewport.reset()
+            viewport.zoomScale = CGFloat(displayScalePercent) / 100
         }
+    }
+
+    private func applyDisplayScale() {
+        guard contentSize.width > 1, contentSize.height > 1 else { return }
+        guard canvasSize.width > 1, canvasSize.height > 1 else {
+            shouldFitViewportOnNextLayout = true
+            return
+        }
+        viewport.applyDisplayPercent(displayScalePercent, content: contentSize, in: canvasSize)
+    }
+
+    private func clampedScalePercent(_ percent: Int) -> Int {
+        min(100, max(1, percent))
     }
 
     private func photoTitle() -> String {
@@ -533,7 +578,8 @@ final class DrawingSessionModel: ObservableObject {
                 hasPDFDocument: hasPDFDocument,
                 pdfPageIndex: pdfPageIndex,
                 pdfNavigationMode: pdfNavigationMode,
-                pdfSpreadMode: pdfSpreadMode
+                pdfSpreadMode: pdfSpreadMode,
+                displayScalePercent: displayScalePercent
             )
         )
         saveCurrentDocumentToLibrary()
@@ -552,7 +598,8 @@ final class DrawingSessionModel: ObservableObject {
             contentWidth: contentSize.width > 1 ? contentSize.width : nil,
             contentHeight: contentSize.height > 1 ? contentSize.height : nil,
             pdfNavigationMode: pdfNavigationMode,
-            pdfSpreadMode: pdfSpreadMode
+            pdfSpreadMode: pdfSpreadMode,
+            displayScalePercent: displayScalePercent
         )
         library.upsert(record)
 
